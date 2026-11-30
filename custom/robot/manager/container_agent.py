@@ -166,6 +166,7 @@ class ManagerRosNode(Node):
         self._cartesian = None
         self._cartesian_lock = threading.RLock()
         self._cartesian_active_arm: str | None = None
+        self._cartesian_gripper_hold_position: float | None = None
         self._cartesian_generation = 0
         self._cartesian_command_generation: int | None = None
         self._cartesian_targets: dict[str, tuple[list[float], float]] = {}
@@ -1395,8 +1396,18 @@ class ManagerRosNode(Node):
                 name: max(-0.7, min(0.7, (target - reference) / elapsed))
                 for name, target, reference in zip(names, positions, reference_positions)
             }
+            command_positions = dict(zip(names, positions))
+            if arm == "arm_l":
+                # The left 2F gripper shares arm_l_controller with the arm.
+                # Explicitly hold it in every partial Cartesian trajectory so
+                # replacing an arm trajectory cannot continue an older gripper
+                # trajectory on that controller.
+                gripper_position = self._cartesian_gripper_hold_position
+                if gripper_position is not None:
+                    command_positions["gripper_l_joint1"] = gripper_position
+                    velocities["gripper_l_joint1"] = 0.0
             self._publish_joint_positions(
-                dict(zip(names, positions)),
+                command_positions,
                 duration=0.16,
                 velocities=velocities,
             )
@@ -1454,8 +1465,23 @@ class ManagerRosNode(Node):
                     raise RuntimeError("LB or RB was released while syncing; Cartesian mode was not enabled.")
                 self._cartesian_targets.pop(arm, None)
                 initial_positions = self._cartesian_seed_positions(arm)
+                gripper_hold_position = None
+                if arm == "arm_l":
+                    gripper_hold_position = self._joint_positions.get("gripper_l_joint1")
+                    if gripper_hold_position is None:
+                        raise RuntimeError("Current joint feedback is incomplete for the left gripper.")
+            if gripper_hold_position is not None:
+                self._publish_joint_positions(
+                    {"gripper_l_joint1": gripper_hold_position},
+                    duration=0.2,
+                    velocities={"gripper_l_joint1": 0.0},
+                )
+            with self._lock:
+                if self._cartesian_generation != generation or self._owner != source:
+                    raise RuntimeError("LB or RB was released while syncing; Cartesian mode was not enabled.")
                 self._cartesian_active_arm = arm
                 self._cartesian_targets[arm] = (initial_positions, time.monotonic())
+                self._cartesian_gripper_hold_position = gripper_hold_position
         return {"arm": arm, "synced": True}
 
     def cartesian_release(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -1465,6 +1491,7 @@ class ManagerRosNode(Node):
             if self._owner == source:
                 active_arm = self._cartesian_active_arm
                 self._cartesian_active_arm = None
+                self._cartesian_gripper_hold_position = None
                 self._cartesian_generation += 1
         if active_arm:
             self._hold_joints(set(self._cartesian_joint_names(active_arm)))
