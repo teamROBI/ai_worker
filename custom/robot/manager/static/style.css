@@ -118,7 +118,12 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .system-bottom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .system-controls-stack { display: grid; align-content: start; gap: 14px; min-width: 0; }
 .system-top-grid > .log-panel { display: flex; min-width: 0; flex-direction: column; margin: 0; }
-.system-top-grid > .log-panel .log-output { flex: 1 1 auto; }
+.system-top-grid > .log-panel .log-output {
+  height: 350px;
+  min-height: 300px;
+  max-height: none;
+  flex: 1 1 350px;
+}
 .system-bottom-grid > .robot-viewer-panel,
 .system-bottom-grid > .robot-health-panel { min-width: 0; margin: 0; }
 .status-grid { display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
@@ -257,7 +262,7 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 }
 .log-panel .log-output {
   min-height: 300px;
-  max-height: 60vh;
+  max-height: none;
   background: #0d0f12;
 }
 
