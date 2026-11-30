@@ -109,15 +109,18 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .page.active-page { display: block; }
 #page-system.active-page {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
 }
-#page-system > .status-grid { grid-column: 1 / -1; margin-bottom: 0; }
-#page-system > .robot-viewer-panel { grid-column: 1; margin: 0; }
-#page-system > .content-grid.two-columns { grid-column: 2; margin: 0; }
-#page-system > .robot-health-panel { grid-column: 1; margin: 0; }
-#page-system > .log-panel { grid-column: 2; margin: 0; }
+#page-system > .status-grid { margin-bottom: 0; }
+.system-top-grid, .system-bottom-grid { display: grid; gap: 14px; min-width: 0; }
+.system-top-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.system-bottom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.system-controls-stack { display: grid; align-content: start; gap: 14px; min-width: 0; }
+.system-top-grid > .log-panel { display: flex; min-width: 0; flex-direction: column; margin: 0; }
+.system-top-grid > .log-panel .log-output { flex: 1 1 auto; }
+.system-bottom-grid > .robot-viewer-panel,
+.system-bottom-grid > .robot-health-panel { min-width: 0; margin: 0; }
 .status-grid { display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .dashboard-host-panel, .dashboard-table-panel { margin-bottom: 14px; }
 .dashboard-metric-grid { display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 10px; margin-top: 18px; }
@@ -234,12 +237,7 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .robot-viewer-message.hidden { display: none; }
 
 @media (max-width: 1180px) {
-  #page-system.active-page { grid-template-columns: minmax(0, 1fr); }
-  #page-system > .robot-viewer-panel,
-  #page-system > .content-grid.two-columns,
-  #page-system > .robot-health-panel,
-  #page-system > .log-panel { grid-column: 1; }
-  #page-system > .content-grid.two-columns { grid-template-columns: 1fr; }
+  .system-top-grid, .system-bottom-grid { grid-template-columns: minmax(0, 1fr); }
   .ros-health-grid, .controller-health .topic-health-list { grid-template-columns: 1fr; }
   .health-group-wide { grid-column: auto; }
 }

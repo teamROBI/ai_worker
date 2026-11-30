@@ -85,61 +85,65 @@
           <article class="status-card"><div class="card-heading"><span>ROS 2</span><span class="status-dot" id="ros-dot"></span></div><strong id="ros-status">Waiting</strong><small id="ros-detail">Joint feedback unavailable</small></article>
         </div>
 
-        <article class="panel robot-viewer-panel">
-          <div class="panel-heading"><div><p class="eyebrow">LIVE ROBOT MODEL</p><h2>3D URDF view</h2></div><div class="inline-actions"><span id="robot-viewer-status" class="pill neutral">Waiting for robot description</span><button id="robot-view-reset" class="button secondary small-button">Reset view</button></div></div>
-          <div class="robot-viewer-stage"><canvas id="robot-viewer-canvas" aria-label="Live three-dimensional robot model"></canvas><div id="robot-viewer-message" class="robot-viewer-message"><span id="robot-viewer-message-text">Start follower bringup to load the active URDF and mesh files.</span><button id="robot-model-retry" class="button secondary small-button hidden" type="button">Retry model load</button></div></div>
-          <p class="hint">The default view keeps the robot's left on screen left. Drag to orbit · scroll to zoom. Meshes render in WebGL.</p>
-        </article>
+        <div class="system-top-grid">
+          <div class="system-controls-stack">
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">ROBOT STACK</p><h2>Follower bringup</h2></div><div class="inline-actions"><button id="start-zenoh" class="button secondary small-button">Start Zenoh</button><button id="stop-zenoh" class="button danger-outline small-button">Stop</button><span id="bringup-pill" class="pill neutral">Stopped</span></div></div>
+              <label for="profile-select">Follower profile</label>
+              <select id="profile-select">
+                <option value="sg2">SG2</option>
+                <option value="sh5">SH5</option>
+                <option value="sg2l_sh5r" selected>SG2 left · SH5 right</option>
+              </select>
+              <div class="settings-grid">
+                <label class="check-row"><input id="camera-toggle" type="checkbox" checked><span>Start cameras</span></label>
+                <label class="check-row"><input id="lidar-toggle" type="checkbox" checked><span>Start lidar</span></label>
+                <label class="check-row"><input id="init-toggle" type="checkbox" checked><span>Run initial position</span></label>
+                <label class="check-row"><input id="rviz-toggle" type="checkbox"><span>Start RViz</span></label>
+              </div>
+              <label for="init-file">Initial position file</label>
+              <input id="init-file" type="text" value="ffw_sg2l_sh5r_follower_initial_positions.yaml" spellcheck="false">
+              <div class="button-row">
+                <button id="start-robot" class="button primary">Start selected follower</button>
+                <button id="stop-robot" class="button danger-outline">Stop follower</button>
+              </div>
+              <p class="hint">Starting the follower can move the robot. Clear the area and keep the physical E-stop within reach. Camera and lidar nodes are part of the selected bringup.</p>
+            </article>
 
-        <div class="content-grid two-columns">
-          <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">ROBOT STACK</p><h2>Follower bringup</h2></div><div class="inline-actions"><button id="start-zenoh" class="button secondary small-button">Start Zenoh</button><button id="stop-zenoh" class="button danger-outline small-button">Stop</button><span id="bringup-pill" class="pill neutral">Stopped</span></div></div>
-            <label for="profile-select">Follower profile</label>
-            <select id="profile-select">
-              <option value="sg2">SG2</option>
-              <option value="sh5">SH5</option>
-              <option value="sg2l_sh5r" selected>SG2 left · SH5 right</option>
-            </select>
-            <div class="settings-grid">
-              <label class="check-row"><input id="camera-toggle" type="checkbox" checked><span>Start cameras</span></label>
-              <label class="check-row"><input id="lidar-toggle" type="checkbox" checked><span>Start lidar</span></label>
-              <label class="check-row"><input id="init-toggle" type="checkbox" checked><span>Run initial position</span></label>
-              <label class="check-row"><input id="rviz-toggle" type="checkbox"><span>Start RViz</span></label>
-            </div>
-            <label for="init-file">Initial position file</label>
-            <input id="init-file" type="text" value="ffw_sg2l_sh5r_follower_initial_positions.yaml" spellcheck="false">
-            <div class="button-row">
-              <button id="start-robot" class="button primary">Start selected follower</button>
-              <button id="stop-robot" class="button danger-outline">Stop follower</button>
-            </div>
-            <p class="hint">Starting the follower can move the robot. Clear the area and keep the physical E-stop within reach. Camera and lidar nodes are part of the selected bringup.</p>
-          </article>
+            <article class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">LEADER</p><h2>LG2 controls</h2></div><span id="leader-pill" class="pill neutral">Stopped</span></div>
+              <p class="muted">Start the follower before starting the LG2 leader. Stop the leader before enabling manual motion controls.</p>
+              <div class="button-row">
+                <button id="start-leader" class="button primary">Start LG2</button>
+                <button id="stop-leader" class="button danger-outline">Stop LG2</button>
+              </div>
+            </article>
+          </div>
 
-          <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">LEADER</p><h2>LG2 controls</h2></div><span id="leader-pill" class="pill neutral">Stopped</span></div>
-            <p class="muted">Start the follower before starting the LG2 leader. Stop the leader before enabling manual motion controls.</p>
-            <div class="button-row">
-              <button id="start-leader" class="button primary">Start LG2</button>
-              <button id="stop-leader" class="button danger-outline">Stop LG2</button>
-            </div>
+          <article class="panel log-panel" id="log-panel">
+            <div class="panel-heading"><div><p class="eyebrow">LIVE PROCESS OUTPUT</p><h2>Bringup terminal</h2></div><div class="inline-actions"><span id="log-state-pill" class="pill neutral">Ready</span><select id="log-role"><option value="follower">Follower</option><option value="leader">LG2 leader</option><option value="moveit">MoveIt</option><option value="zenoh">Zenoh</option><option value="foxglove">Foxglove bridge</option><option value="video_record">Video recording</option></select><button id="refresh-logs" class="button secondary small-button">Refresh</button></div></div>
+            <pre id="log-output" class="log-output">Start a service to view its terminal output.</pre>
           </article>
         </div>
 
-        <article class="panel robot-health-panel">
-          <div class="panel-heading"><div><p class="eyebrow">ROS HEALTH</p><h2>Robot health</h2></div><span id="ros-health-summary" class="pill neutral">Waiting for ROS</span></div>
-          <div class="ros-health-grid">
-            <div class="health-group"><p class="eyebrow">CAMERAS</p><div id="camera-health-list" class="topic-health-list"></div></div>
-            <div class="health-group"><p class="eyebrow">LIDAR</p><div id="lidar-health-list" class="topic-health-list"></div></div>
-            <div class="health-group"><p class="eyebrow">JOINT FEEDBACK</p><div id="joint-health-list" class="topic-health-list"></div></div>
-            <div class="health-group"><p class="eyebrow">BATTERIES</p><div id="battery-health" class="battery-list"></div></div>
-            <div class="health-group health-group-wide controller-health"><p class="eyebrow">JOINT COMMAND CONTROLLERS</p><div id="joint-controller-health" class="topic-health-list"></div></div>
-          </div>
-        </article>
+        <div class="system-bottom-grid">
+          <article class="panel robot-viewer-panel">
+            <div class="panel-heading"><div><p class="eyebrow">LIVE ROBOT MODEL</p><h2>3D URDF view</h2></div><div class="inline-actions"><span id="robot-viewer-status" class="pill neutral">Waiting for robot description</span><button id="robot-view-reset" class="button secondary small-button">Reset view</button></div></div>
+            <div class="robot-viewer-stage"><canvas id="robot-viewer-canvas" aria-label="Live three-dimensional robot model"></canvas><div id="robot-viewer-message" class="robot-viewer-message"><span id="robot-viewer-message-text">Start follower bringup to load the active URDF and mesh files.</span><button id="robot-model-retry" class="button secondary small-button hidden" type="button">Retry model load</button></div></div>
+            <p class="hint">The default view keeps the robot's left on screen left. Drag to orbit · scroll to zoom. Meshes render in WebGL.</p>
+          </article>
 
-        <article class="panel log-panel" id="log-panel">
-          <div class="panel-heading"><div><p class="eyebrow">LIVE PROCESS OUTPUT</p><h2>Bringup terminal</h2></div><div class="inline-actions"><span id="log-state-pill" class="pill neutral">Ready</span><select id="log-role"><option value="follower">Follower</option><option value="leader">LG2 leader</option><option value="moveit">MoveIt</option><option value="zenoh">Zenoh</option><option value="foxglove">Foxglove bridge</option><option value="video_record">Video recording</option></select><button id="refresh-logs" class="button secondary small-button">Refresh</button></div></div>
-          <pre id="log-output" class="log-output">Start a service to view its terminal output.</pre>
-        </article>
+          <article class="panel robot-health-panel">
+            <div class="panel-heading"><div><p class="eyebrow">ROS HEALTH</p><h2>Robot health</h2></div><span id="ros-health-summary" class="pill neutral">Waiting for ROS</span></div>
+            <div class="ros-health-grid">
+              <div class="health-group"><p class="eyebrow">CAMERAS</p><div id="camera-health-list" class="topic-health-list"></div></div>
+              <div class="health-group"><p class="eyebrow">LIDAR</p><div id="lidar-health-list" class="topic-health-list"></div></div>
+              <div class="health-group"><p class="eyebrow">JOINT FEEDBACK</p><div id="joint-health-list" class="topic-health-list"></div></div>
+              <div class="health-group"><p class="eyebrow">BATTERIES</p><div id="battery-health" class="battery-list"></div></div>
+              <div class="health-group health-group-wide controller-health"><p class="eyebrow">JOINT COMMAND CONTROLLERS</p><div id="joint-controller-health" class="topic-health-list"></div></div>
+            </div>
+          </article>
+        </div>
       </section>
 
       <section id="page-control" class="page">
