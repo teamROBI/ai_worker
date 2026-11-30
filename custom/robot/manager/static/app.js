@@ -18,6 +18,7 @@ const state = {
   baseLoop: null,
   gamepadPollInFlight: false,
   lastGamepadGrip: { left: null, right: null },
+  gamepadGripLocked: { left: false, right: false },
   cartesianArm: null,
   cartesianSyncing: false,
   cartesianSyncFailedArm: null,
@@ -1330,16 +1331,29 @@ async function pollGamepad() {
     ? 0
     : (gamepadButtonPressed(pad, layout.dpadLeft) ? 1 : -1);
 
-  const leftTrigger = Math.round(gamepadTriggerValue(pad, "left") * 100);
-  const rightTrigger = Math.round(gamepadTriggerValue(pad, "right") * 100);
   const armBumperHeld = leftArmButton || rightArmButton;
-  if (armBumperHeld) {
+  const cartesianArmSelected = armBumperHeld || state.cartesianSyncing || Boolean(state.cartesianArm);
+  const triggerPositions = {
+    left: Math.round(gamepadTriggerValue(pad, "left") * 100),
+    right: Math.round(gamepadTriggerValue(pad, "right") * 100),
+  };
+  if (cartesianArmSelected) {
+    state.gamepadGripLocked = { left: true, right: true };
     state.lastGamepadGrip = { left: null, right: null };
   } else {
-    await Promise.all([
-      sendGamepadGripper("left", leftTrigger),
-      sendGamepadGripper("right", rightTrigger),
-    ]);
+    const gripperCommands = [];
+    for (const side of ["left", "right"]) {
+      const percent = triggerPositions[side];
+      if (state.gamepadGripLocked[side]) {
+        if (percent < 3) {
+          state.gamepadGripLocked[side] = false;
+          state.lastGamepadGrip[side] = percent;
+        }
+        continue;
+      }
+      gripperCommands.push(sendGamepadGripper(side, percent));
+    }
+    await Promise.all(gripperCommands);
   }
 
   if (leftArmButton && rightArmButton) {
