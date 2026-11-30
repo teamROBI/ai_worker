@@ -208,8 +208,9 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .sensor-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #30343b; color: #abb4c0; font-size: 12px; }
 .sensor-row:last-of-type { border-bottom: 0; }
 .sensor-row strong { color: var(--text); font-size: 11px; font-weight: 600; text-align: right; }
-.battery-list { margin-top: 6px; }
-.battery-heading { margin: 12px 0 0; }
+.dashboard-active-sensors { padding-bottom: 4px; border-bottom: 0; }
+.battery-list { margin-top: 4px; }
+.battery-heading { margin: 14px 0 0; }
 .robot-health-panel { margin-top: 14px; }
 .ros-health-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .health-group { min-width: 0; margin: 0; padding: 14px 16px; border: 1px solid #363b44; border-radius: 8px; background: #1a1d22; }

@@ -414,12 +414,14 @@ function renderBatteries(batteries, hostId = "battery-health") {
     label.textContent = side ? (side[0].toUpperCase() + side.slice(1) + " battery") : "Battery";
     const reading = document.createElement("strong");
     const percentage = value && value.percentage;
-    if (percentage === null || percentage === undefined) {
-      reading.textContent = value && value.present ? "Waiting" : "No topic";
-    } else {
-      reading.textContent = Math.round(percentage * 100) + "%";
-      if (value && !value.fresh) reading.textContent += " · stale";
-    }
+    const present = Boolean(value && value.present);
+    const chargeStatus = value && value.charge_status;
+    const parts = [];
+    if (percentage === null || percentage === undefined) parts.push(present ? "Waiting for data" : "No topic");
+    else parts.push(Math.round(percentage * 100) + "%");
+    if (present) parts.push(chargeStatus && chargeStatus !== "Unknown" ? chargeStatus : "Charge status unknown");
+    if (percentage !== null && percentage !== undefined && value && !value.fresh) parts.push("stale");
+    reading.textContent = parts.join(" · ");
     row.append(label, reading);
     host.append(row);
   });

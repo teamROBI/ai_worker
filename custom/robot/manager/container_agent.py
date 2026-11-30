@@ -476,9 +476,17 @@ class ManagerRosNode(Node):
 
     def _battery_cb(self, message: BatteryState, topic: str) -> None:
         percentage = float(message.percentage) if math.isfinite(message.percentage) else None
+        charge_status = {
+            BatteryState.POWER_SUPPLY_STATUS_UNKNOWN: "Unknown",
+            BatteryState.POWER_SUPPLY_STATUS_CHARGING: "Charging",
+            BatteryState.POWER_SUPPLY_STATUS_DISCHARGING: "Discharging",
+            BatteryState.POWER_SUPPLY_STATUS_NOT_CHARGING: "Not charging",
+            BatteryState.POWER_SUPPLY_STATUS_FULL: "Full",
+        }.get(int(message.power_supply_status), "Unknown")
         with self._lock:
             self._batteries[topic] = {
                 "percentage": percentage,
+                "charge_status": charge_status,
                 "voltage": float(message.voltage) if math.isfinite(message.voltage) else None,
                 "stamp": time.monotonic(),
             }
@@ -1281,6 +1289,7 @@ class ManagerRosNode(Node):
             batteries[topic] = {
                 "side": side,
                 "percentage": value["percentage"] if value else None,
+                "charge_status": value["charge_status"] if value else None,
                 "voltage": value["voltage"] if value else None,
                 "fresh": bool(value and now - value["stamp"] < 3.0),
                 "present": bool(topic_info and topic_info["publishers"] > 0),
