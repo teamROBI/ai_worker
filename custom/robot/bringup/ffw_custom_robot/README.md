@@ -5,7 +5,20 @@ separate from the ROBOTIS packages. It depends on the official `ffw_bringup`
 and `ffw_description` packages for shared nodes, launches, meshes, and URDF
 components.
 
-Build it from the ROS workspace root:
+After entering the `ai_worker` container, build and launch the mixed-gripper
+bringup with one command:
+
+```bash
+/root/ros2_ws/src/ai_worker/custom/robot/scripts/bringup_sg2l_sh5r_follower.sh
+```
+
+The script sources ROS and the workspace, builds `ffw_custom_robot` when it is
+missing or its source has changed, then launches the robot. A newly recreated
+container needs this first build. You can pass normal launch arguments after the
+script path. Ctrl-C is forwarded to ROS launch, and the helper checks for
+leftover launch processes during shutdown.
+
+To build and launch manually from the ROS workspace root:
 
 ```bash
 colcon build --packages-up-to ffw_custom_robot

@@ -266,4 +266,4 @@
     ros__parameters:
       disable_torque_on_error: false
       set_led_error_on_error: true
-      ffw_type: ffw_sg2l_sh5r_rev1
+      ffw_type: ffw_sg2_rev1

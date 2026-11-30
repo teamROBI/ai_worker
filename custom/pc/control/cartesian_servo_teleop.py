@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import math
+import threading
 from dataclasses import dataclass
 
 import rclpy
@@ -145,6 +146,7 @@ class CartesianServoTeleop:
         command_callback,
         reference_frame="arm_base_link",
         service_timeout_sec=0.5,
+        refresh_current_on_jog=True,
     ):
         self.node = node
         self.arm_configs = arm_configs
@@ -153,6 +155,7 @@ class CartesianServoTeleop:
         self.command_callback = command_callback
         self.reference_frame = reference_frame
         self.service_timeout_sec = service_timeout_sec
+        self.refresh_current_on_jog = refresh_current_on_jog
 
         self.available = IMPORT_ERROR is None
         self.current_poses = {}
@@ -176,6 +179,13 @@ class CartesianServoTeleop:
 
     def get_status_message(self):
         return self._status_message
+
+    def services_ready(self):
+        return bool(
+            self.available
+            and self._fk_client.service_is_ready()
+            and self._ik_client.service_is_ready()
+        )
 
     def refresh_current_pose(self, arm_key):
         if not self.available:
@@ -203,7 +213,8 @@ class CartesianServoTeleop:
         if arm_key not in self.target_poses and not self.sync_to_current_pose(arm_key):
             return False
 
-        self.refresh_current_pose(arm_key)
+        if self.refresh_current_on_jog:
+            self.refresh_current_pose(arm_key)
 
         target_pose = self.target_poses[arm_key].copy()
         target_pose.x += dx
@@ -364,13 +375,9 @@ class CartesianServoTeleop:
             return None
 
         future = client.call_async(request)
-        rclpy.spin_until_future_complete(
-            self.node,
-            future,
-            timeout_sec=self.service_timeout_sec,
-        )
-
-        if not future.done():
+        completed = threading.Event()
+        future.add_done_callback(lambda _future: completed.set())
+        if not completed.wait(self.service_timeout_sec):
             self._status_message = f"{service_name} timed out."
             self.node.get_logger().warn(self._status_message)
             return None

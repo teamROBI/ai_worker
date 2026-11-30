@@ -10,6 +10,8 @@ updates can be merged without mixing local changes into official packages.
 custom/
   robot/                            # Onboard Jetson Orin
     bringup/ffw_custom_robot/        # Mixed SG2 left 2F + SH5 right hand
+    manager/                         # Lightweight browser robot manager
+    scripts/                         # Robot-side bringup and manager launchers
   pc/                               # Desktop, laptop, or UMPC running Ubuntu
     control/                        # Keyboard/GUI teleop, presets, dataset init
     joystick/allyx-sg2-controller/   # Optional Foxglove gamepad extension
