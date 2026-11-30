@@ -1206,15 +1206,15 @@ function startGyroStream() {
     }
 
     const timestampUs = Number(sample.timestamp_us);
-    // The Ally-to-tool mapping observed on this robot is cyclic: controller
-    // roll moves robot pitch, pitch moves yaw, and yaw moves roll. Apply the
-    // inverse cycle to restore matching roll/pitch/yaw controls.
+    // The latest robot test showed roll -> yaw, pitch -> roll, yaw -> pitch.
+    // Rotate the Ally axes in the opposite direction so each physical axis
+    // drives its matching robot tool axis.
     const allyAxes = [
       Number(sample.gyro_dps[0]),
       -Number(sample.gyro_dps[2]),
       Number(sample.gyro_dps[1]),
     ];
-    const mappedDps = [allyAxes[1], allyAxes[2], allyAxes[0]];
+    const mappedDps = [allyAxes[2], allyAxes[0], allyAxes[1]];
     const rates = mappedDps.map((value) => value * Math.PI / 180);
     if (!Number.isFinite(timestampUs) || rates.some((value) => !Number.isFinite(value))) return;
     state.gyroRawDps = mappedDps;

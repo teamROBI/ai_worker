@@ -1043,6 +1043,12 @@ class ManagerRosNode(Node):
             raise ValueError("Gripper side and 0–100 percent value are required.")
         with self._lock:
             self._require_owner(source)
+            if source == "gamepad" and self._cartesian_active_arm is not None:
+                return {
+                    "side": side,
+                    "ignored": True,
+                    "reason": "Release LB/RB before controlling a gripper.",
+                }
             profile = self._profile
             limits = dict(self._joint_limits)
         if not profile:
