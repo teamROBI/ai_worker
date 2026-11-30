@@ -985,7 +985,7 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
                 head_yaw_axis=float(values.get("head_yaw_axis", 0)),
             )
         if path == "/api/foxglove/start":
-            return self.backend.agent.call("start_foxglove", timeout=5)
+            return self.backend.agent.call("start_foxglove", timeout=25)
         if path == "/api/foxglove/stop":
             return self.backend.agent.call("stop_foxglove", timeout=12)
         if path == "/api/record/start":

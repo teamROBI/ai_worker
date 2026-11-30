@@ -736,7 +736,10 @@ async function selectControlMode(source) {
 
 function updateFoxglove(process) {
   const running = Boolean(process && process.running);
-  setPill("foxglove-pill", running ? "Running" : "Stopped", running ? "good" : "neutral");
+  const external = Boolean(process && process.managed_by === "external");
+  setPill("foxglove-pill", external ? "Running elsewhere" : (running ? "Running" : "Stopped"), running ? "good" : "neutral");
+  $("start-foxglove").disabled = running;
+  $("stop-foxglove").disabled = !running || external;
   const socketUrl = "ws://" + window.location.hostname + ":8765";
   $("foxglove-url").textContent = socketUrl;
   const deepLink = new URL("https://app.foxglove.dev/~/view");
@@ -1806,7 +1809,11 @@ function wireEvents() {
     }
   });
 
-  $("start-foxglove").addEventListener("click", () => actionButton($("start-foxglove"), async () => { await post("/api/foxglove/start"); toast("Foxglove bridge started."); await refreshStatus(); }));
+  $("start-foxglove").addEventListener("click", () => actionButton($("start-foxglove"), async () => {
+    const result = await post("/api/foxglove/start");
+    toast(result.already_running ? "A Foxglove bridge is already listening on port 8765." : "Foxglove bridge is listening on port 8765.");
+    await refreshStatus();
+  }));
   $("stop-foxglove").addEventListener("click", () => actionButton($("stop-foxglove"), async () => { await post("/api/foxglove/stop"); toast("Foxglove bridge stopped."); await refreshStatus(); }));
   $("copy-foxglove").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("foxglove-url").textContent); toast("Connection address copied."); }

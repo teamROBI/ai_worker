@@ -15,6 +15,7 @@ import math
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -102,6 +103,7 @@ COMMAND_ROUTE_LABELS = {
 ALLOWED_PROFILES = {"sg2", "sh5", "sg2l_sh5r"}
 ALLOWED_SOURCES = {"browser", "gamepad"}
 CONTROL_LEASE_SECONDS = 1.5
+FOXGLOVE_PORT = 8765
 SENSOR_MESSAGE_TYPES = {
     "sensor_msgs/msg/Image",
     "sensor_msgs/msg/CompressedImage",
@@ -803,10 +805,79 @@ class ManagerRosNode(Node):
     def start_zenoh(self) -> dict[str, Any]:
         return self._start_process("zenoh", ["ros2", "run", "rmw_zenoh_cpp", "rmw_zenohd"])
 
+    @staticmethod
+    def _foxglove_port_open() -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", FOXGLOVE_PORT), timeout=0.25):
+                return True
+        except OSError:
+            return False
+
     def start_foxglove(self) -> dict[str, Any]:
-        return self._start_process(
-            "foxglove", ["ros2", "run", "foxglove_bridge", "foxglove_bridge", "--ros-args", "-p", "port:=8765"]
+        with self._lock:
+            current = self._processes.get("foxglove")
+        if current and current.process.poll() is None:
+            if self._foxglove_port_open():
+                return {
+                    "running": True,
+                    "already_running": True,
+                    "role": "foxglove",
+                    "command": current.command,
+                }
+            raise RuntimeError(
+                "The Foxglove process exists but port 8765 is not listening. "
+                "Select Foxglove in the System tab's Bringup terminal to inspect its output."
+            )
+        if self._foxglove_port_open():
+            return {
+                "running": True,
+                "already_running": True,
+                "managed_by": "external",
+                "role": "foxglove",
+                "port": FOXGLOVE_PORT,
+            }
+        try:
+            from ament_index_python.packages import get_package_prefix
+
+            get_package_prefix("foxglove_bridge")
+        except (ImportError, LookupError) as exc:
+            raise RuntimeError(
+                "The foxglove_bridge ROS package is not installed in ai_worker. "
+                "Install ros-jazzy-foxglove-bridge in the container, then retry."
+            ) from exc
+
+        result = self._start_process(
+            "foxglove",
+            [
+                "ros2", "run", "foxglove_bridge", "foxglove_bridge",
+                "--ros-args", "-p", f"port:={FOXGLOVE_PORT}",
+            ],
         )
+        with self._lock:
+            managed = self._processes.get("foxglove")
+        if managed is None:
+            raise RuntimeError("Could not track the Foxglove bridge process.")
+
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            if self._foxglove_port_open():
+                return {**result, "port": FOXGLOVE_PORT}
+            exit_code = managed.process.poll()
+            if exit_code is not None:
+                self._cache_process_logs(managed)
+                details = "\n".join(managed.logs(30))
+                message = f"Foxglove bridge exited during startup (code {exit_code})."
+                if details:
+                    message += f"\n{details}"
+                raise RuntimeError(message)
+            time.sleep(0.1)
+
+        details = "\n".join(managed.logs(30))
+        self._stop_process("foxglove")
+        message = f"Foxglove bridge did not open port {FOXGLOVE_PORT} within 8 seconds."
+        if details:
+            message += f"\n{details}"
+        raise RuntimeError(message)
 
     def start_video_recording(self, request: dict[str, Any]) -> dict[str, Any]:
         name = str(request.get("name", "")).strip().replace(" ", "_")
@@ -1287,6 +1358,7 @@ class ManagerRosNode(Node):
         node_names = self.get_node_names()
         moveit_services_ready = self._cartesian_services_ready()
         moveit_running = moveit_services_ready or "move_group" in node_names
+        foxglove_external_running = self._foxglove_port_open()
         for role in ("follower", "leader", "zenoh", "foxglove", "video_record", "moveit"):
             managed = processes.get(role)
             managed_running = bool(managed and managed.process.poll() is None)
@@ -1294,6 +1366,7 @@ class ManagerRosNode(Node):
             external_running = bool(
                 (service_name and self._s6_service_running(service_name))
                 or (role == "moveit" and moveit_running and not managed_running)
+                or (role == "foxglove" and foxglove_external_running and not managed_running)
             )
             running = managed_running or external_running
             profile_name = managed.profile if managed else None
@@ -1311,7 +1384,7 @@ class ManagerRosNode(Node):
             process_state[role] = {
                 "running": running,
                 "profile": profile_name,
-                "managed_by": "manager" if managed_running else ("s6" if service_name and external_running else ("external" if role == "moveit" and external_running else None)),
+                "managed_by": "manager" if managed_running else ("s6" if service_name and external_running else ("external" if role in {"moveit", "foxglove"} and external_running else None)),
                 "pid": managed.process.pid if managed_running and managed else None,
                 "started_at": managed.started_at if managed_running and managed else None,
                 "logs": [line.rstrip("\r\n") for line in log_lines],
