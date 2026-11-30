@@ -719,7 +719,7 @@ function updateControlUI(ros) {
     : (state.activeSource === "browser"
       ? "Browser joint and gripper controls plus keyboard base motion are enabled. Controls stop if you leave this page, the browser loses focus, or the connection drops."
       : (state.activeSource === "gamepad"
-        ? "Gamepad enabled: left stick drives linear XY, right stick turns and moves the lift, D-pad moves the head, LB/RB select arms, and triggers control the grippers."
+        ? "Gamepad enabled: left stick drives linear XY, right stick turns and moves the lift, and the D-pad moves the head. LB/RB select an arm; LT/RT control grippers after you release the arm bumper."
         : (state.controlStatusMessage || (followerRunning && jointFeedbackReady
           ? "Enable Browser + Keyboard for browser joints and keyboard base control, or Gamepad for controller control."
           : "Start the follower and wait for fresh joint feedback before enabling motion controls."))));
@@ -961,7 +961,7 @@ async function startControl() {
   state.lastGamepadGrip = { left: null, right: null };
   $("gamepad-joint-status").textContent = "Lift uses the right stick vertically. Hold the D-pad to move the head.";
   $("control-message").textContent = source === "gamepad"
-    ? "Gamepad enabled. Sticks, triggers, bumpers, and the D-pad are active."
+    ? "Gamepad enabled. Sticks and the D-pad are active. Hold LB/RB to select an arm; release them before using LT/RT for grippers."
     : "Browser joint and gripper controls plus keyboard base motion are enabled together.";
   updateControlUI(currentRos());
   toast("Enabled " + (source === "browser" ? "Browser + Keyboard" : "Gamepad") + " controls.");
@@ -1206,13 +1206,15 @@ function startGyroStream() {
     }
 
     const timestampUs = Number(sample.timestamp_us);
-    // Match HHD's Ally X mounting map: raw X -> roll, raw Z -> negative pitch,
-    // and raw Y -> yaw.
-    const mappedDps = [
+    // The Ally-to-tool mapping observed on this robot is cyclic: controller
+    // roll moves robot pitch, pitch moves yaw, and yaw moves roll. Apply the
+    // inverse cycle to restore matching roll/pitch/yaw controls.
+    const allyAxes = [
       Number(sample.gyro_dps[0]),
       -Number(sample.gyro_dps[2]),
       Number(sample.gyro_dps[1]),
     ];
+    const mappedDps = [allyAxes[1], allyAxes[2], allyAxes[0]];
     const rates = mappedDps.map((value) => value * Math.PI / 180);
     if (!Number.isFinite(timestampUs) || rates.some((value) => !Number.isFinite(value))) return;
     state.gyroRawDps = mappedDps;
@@ -1330,10 +1332,15 @@ async function pollGamepad() {
 
   const leftTrigger = Math.round(gamepadTriggerValue(pad, "left") * 100);
   const rightTrigger = Math.round(gamepadTriggerValue(pad, "right") * 100);
-  await Promise.all([
-    sendGamepadGripper("left", leftTrigger),
-    sendGamepadGripper("right", rightTrigger),
-  ]);
+  const armBumperHeld = leftArmButton || rightArmButton;
+  if (armBumperHeld) {
+    state.lastGamepadGrip = { left: null, right: null };
+  } else {
+    await Promise.all([
+      sendGamepadGripper("left", leftTrigger),
+      sendGamepadGripper("right", rightTrigger),
+    ]);
+  }
 
   if (leftArmButton && rightArmButton) {
     await releaseCartesianArm();

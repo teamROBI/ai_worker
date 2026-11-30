@@ -56,7 +56,8 @@ browser gamepad support.
   diagonal stick movement is combined and speed-limited. Right-stick X turns
   the base and right-stick Y moves the lift with the same continuous setpoint
   behavior as the official LG2 leader. The D-pad streams head movement. LT/RT
-  set the left/right gripper position, and LB/RB select the left/right arm.
+  set the left/right gripper position in base mode; they are ignored while
+  LB/RB selects an arm to prevent unintended gripper commands.
   With LB or RB held, the sticks control that arm in Cartesian X/Y/Z after
   MoveIt starts. The browser polls gamepad input at 25 Hz; each arm update still
   makes a MoveIt IK request. It publishes short joint trajectories with bounded
