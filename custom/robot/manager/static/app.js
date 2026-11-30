@@ -1141,9 +1141,16 @@ function gamepadLayout(pad) {
 function gamepadTriggerValue(pad, side) {
   const layout = gamepadLayout(pad);
   const axisIndex = side === "left" ? layout.leftTriggerAxis : layout.rightTriggerAxis;
-  if (axisIndex === null) return gamepadButtonValue(pad, side === "left" ? 6 : 7);
-  const raw = Number(pad.axes[axisIndex]) || 0;
-  return clamp(raw < -0.25 ? (raw + 1) / 2 : raw, 0, 1);
+  const triggerButton = side === "left" ? 6 : 7;
+  if (axisIndex === null || !Number.isInteger(axisIndex) || axisIndex >= pad.axes.length) {
+    return gamepadButtonValue(pad, triggerButton);
+  }
+  const raw = Number(pad.axes[axisIndex]);
+  if (!Number.isFinite(raw)) return gamepadButtonValue(pad, triggerButton);
+  // The raw Ally and SDL layouts report trigger axes from -1 (released) to +1 (pressed).
+  // Normalize the full range; the old threshold-based conversion jumped near -0.25.
+  const normalized = clamp((raw + 1) / 2, 0, 1);
+  return normalized <= 0.05 ? 0 : (normalized - 0.05) / 0.95;
 }
 
 function shapedGamepadAxis(value, deadzone = 0.14) {
@@ -1199,9 +1206,16 @@ function startGyroStream() {
     }
 
     const timestampUs = Number(sample.timestamp_us);
-    const rates = sample.gyro_dps.map((value) => Number(value) * Math.PI / 180);
+    // Match HHD's Ally X mounting map: raw X -> roll, raw Z -> negative pitch,
+    // and raw Y -> yaw.
+    const mappedDps = [
+      Number(sample.gyro_dps[0]),
+      -Number(sample.gyro_dps[2]),
+      Number(sample.gyro_dps[1]),
+    ];
+    const rates = mappedDps.map((value) => value * Math.PI / 180);
     if (!Number.isFinite(timestampUs) || rates.some((value) => !Number.isFinite(value))) return;
-    state.gyroRawDps = sample.gyro_dps.map((value) => Number(value));
+    state.gyroRawDps = mappedDps;
     if (state.gyroLastTimestampUs !== null && timestampUs > state.gyroLastTimestampUs) {
       const dt = clamp((timestampUs - state.gyroLastTimestampUs) / 1000000, 0, 0.04);
       const sensitivity = 0.4;
@@ -1260,9 +1274,12 @@ function updateGamepadStatus(pad) {
     ["U", layout.dpadUp], ["D", layout.dpadDown],
     ["L", layout.dpadLeft], ["R", layout.dpadRight],
   ].map(([label, index]) => `${label}${index}:${gamepadButtonValue(pad, index).toFixed(1)}`);
+  const leftTrigger = Math.round(gamepadTriggerValue(pad, "left") * 100);
+  const rightTrigger = Math.round(gamepadTriggerValue(pad, "right") * 100);
   detail.textContent = layout.label +
     ` · LB button ${layout.leftBumper}:${gamepadButtonValue(pad, layout.leftBumper).toFixed(1)}` +
     ` · RB button ${layout.rightBumper}:${gamepadButtonValue(pad, layout.rightBumper).toFixed(1)}` +
+    ` · LT ${leftTrigger}% · RT ${rightTrigger}%` +
     " · D-pad [" + dpad.join(" ") + "]" +
     " · axes [" + axes.join(" ") + "] · buttons [" + buttons.join(" ") + "]";
 }
