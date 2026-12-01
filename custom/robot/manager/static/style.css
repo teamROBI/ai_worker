@@ -340,6 +340,11 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .connection-box span { color: var(--muted); font-size: 11px; }
 .connection-box code { flex: 1; color: #b7dfff; font-size: 11px; overflow-wrap: anywhere; }
 .full-link { width: 100%; text-decoration: none; }
+.foxglove-launcher { margin: 14px 0; padding: 12px; border: 1px solid #383e48; border-radius: 7px; background: #191c21; }
+.foxglove-launcher .panel-heading { margin-bottom: 8px; }
+.foxglove-launcher h3 { margin: 0; font-size: 14px; }
+.foxglove-launcher .hint { margin: 0 0 10px; }
+.foxglove-launch-command { margin: 0; padding: 10px; overflow-x: auto; border: 1px solid #343a43; border-radius: 5px; background: #111317; color: #b7dfff; white-space: pre-wrap; overflow-wrap: anywhere; font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
 
 .video-list { display: grid; gap: 8px; max-height: 350px; overflow-y: auto; }
 .video-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid #393e47; border-radius: 7px; background: #1b1e23; }

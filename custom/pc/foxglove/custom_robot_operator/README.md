@@ -4,26 +4,38 @@ This local Foxglove extension adds the operator panel used by
 `custom/robot/manager/static/foxglove_robot_operator.json`. It is installed
 on the desktop PC running Foxglove, not in the `ai_worker` container.
 
-## Install on the PC
+## Set up and connect from the PC
 
-From this directory, run:
+Run the launcher on the control PC, from either checkout location:
 
 ```bash
-npm ci
-npm run build
-npm run local-install
+cd ~/projects/ai_worker   # or: cd ~/ai_worker
+custom/pc/foxglove/scripts/connect_foxglove.sh 192.168.6.2
 ```
 
-Restart Foxglove Desktop if it was open. Local extension installation requires
-a Foxglove developer seat. The first `npm ci` needs access to the npm package
-registry; afterward the extension source and build can be reused offline on
-that PC.
+The launcher checks for Node.js 22 or newer and the locked npm dependencies.
+If Node.js is missing or too old, it installs the pinned Node.js release under
+`~/.local/share/ai_worker/foxglove` without changing system packages. It runs
+`npm ci` only when dependencies are missing or `package-lock.json` changed. It
+builds and locally installs this extension only when it is missing or its
+source changed, checks that the robot bridge is reachable, then opens the
+Foxglove connection. It supports checkouts under `~/projects/ai_worker` and
+`~/ai_worker`, and accepts the robot host as its argument or through
+`ROBOT_IP`.
+
+The first setup needs internet access to fetch Node/npm packages. Local
+extension installation also requires Foxglove Desktop and a Foxglove developer
+seat. If Foxglove was already open while the launcher installed or refreshed
+the extension, restart Foxglove and run the launcher again.
 
 ## Connect and load the operator layout
 
 1. Start the Foxglove bridge from the Custom Robot Manager's Foxglove page.
-2. Click **Connect Foxglove Desktop** in the manager; it opens Foxglove with the
-   robot's `ws://<robot-ip>:8765` connection filled in.
+2. Run `custom/pc/foxglove/scripts/connect_foxglove.sh <robot-ip>` in a
+   terminal on the control PC. The manager page provides a copyable command
+   with its current robot address. The command handles extension setup before
+   opening `ws://<robot-ip>:8765`; a browser button cannot install software on
+   the PC that runs Foxglove Desktop.
 3. For the first setup on this PC, import
    `custom/robot/manager/static/foxglove_robot_operator.json` from this Git
    checkout using Foxglove's **Layouts → Import from file** menu. Foxglove keeps

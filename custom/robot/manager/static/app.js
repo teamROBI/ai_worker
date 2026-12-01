@@ -769,6 +769,10 @@ function updateFoxglove(process) {
   deepLink.searchParams.set("ds.url", socketUrl);
   deepLink.searchParams.set("openIn", "desktop");
   $("open-foxglove").href = deepLink.toString();
+  const launcherPath = "$HOME/projects/ai_worker/custom/pc/foxglove/scripts/connect_foxglove.sh";
+  const fallbackPath = "$HOME/ai_worker/custom/pc/foxglove/scripts/connect_foxglove.sh";
+  const quotedHost = "'" + window.location.hostname.replace(/'/g, "'\\''") + "'";
+  $("foxglove-launch-command").textContent = `launcher="${launcherPath}"; [ -f "$launcher" ] || launcher="${fallbackPath}"; bash "$launcher" ${quotedHost}`;
 }
 
 function updateRecordingStatus(process) {
@@ -2093,6 +2097,10 @@ function wireEvents() {
   $("stop-foxglove").addEventListener("click", () => actionButton($("stop-foxglove"), async () => { await post("/api/foxglove/stop"); toast("Foxglove bridge stopped."); await refreshStatus(); }));
   $("copy-foxglove").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("foxglove-url").textContent); toast("Connection address copied."); }
+    catch { toast("Could not access the clipboard.", true); }
+  });
+  $("copy-foxglove-launch").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("foxglove-launch-command").textContent); toast("PC setup and connection command copied."); }
     catch { toast("Could not access the clipboard.", true); }
   });
   $("start-recording").addEventListener("click", () => actionButton($("start-recording"), startRecording));

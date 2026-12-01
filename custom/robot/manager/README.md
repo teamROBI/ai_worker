@@ -97,8 +97,14 @@ browser gamepad support.
   active `/robot_description` and `/joint_states`, so the same layout works for
   SG2, SH5, and mixed SG2-left / SH5-right when their sensor topics are present.
   Import that local file once on each Foxglove PC; Foxglove retains the layout
-  locally. Install the desktop extension in
-  `custom/pc/foxglove/custom_robot_operator` before importing the JSON layout.
+  locally. After starting the bridge here, run
+  `custom/pc/foxglove/scripts/connect_foxglove.sh <robot-ip>` in a terminal on
+  the control PC. The launcher checks Node.js/npm dependencies and locally
+  installs or refreshes the extension when required, then opens the robot
+  connection. It supports `~/projects/ai_worker` and `~/ai_worker`. A manager
+  page button can open Foxglove, but the browser cannot install extensions on
+  that separate PC. Local extensions require Foxglove Desktop and a developer
+  seat. See `custom/pc/foxglove/custom_robot_operator/README.md` for details.
   It arranges the larger live URDF and lidar
   point cloud beside left wrist, head, and right wrist camera views, with the
   operator panel below. The panel shows feedback and sensor health, bounded

@@ -50,9 +50,12 @@ on the PC running Foxglove Desktop. The panel uses Cyclo Manager rather than the
 keyboard launcher's ROS connection.
 
 For the custom robot's live model, cameras, lidar, health, joints and teleop
-view, install the [Custom Robot Operator Foxglove extension](foxglove/custom_robot_operator/README.md).
-This separate panel connects through the Foxglove Bridge and uses the custom
-manager's checked command path; it does not depend on Cyclo Manager.
+view, run `custom/pc/foxglove/scripts/connect_foxglove.sh ROBOT_IP` from this
+checkout on the control PC. The launcher checks and installs the local
+extension requirements before opening Foxglove; it supports `~/projects/ai_worker`
+and `~/ai_worker`. See the [Custom Robot Operator guide](foxglove/custom_robot_operator/README.md)
+for setup details. This panel connects through the Foxglove Bridge and uses the
+custom manager's checked command path; it does not depend on Cyclo Manager.
 
 Use official ROBOTIS support for VR and navigation. The former custom VR package,
 map/navigation tools, maps, waypoints, and VR sync helper are retained in
