@@ -160,7 +160,7 @@ export PATH="$node_bin_dir:$PATH"
 extension_install_root="$HOME/.foxglove-studio/extensions"
 install_state_dir="$HOME/.local/state/ai_worker/foxglove"
 source_stamp="$install_state_dir/operator-source.sha256"
-source_hash="$(cd -- "$extension_dir" && find package.json package-lock.json tsconfig.json src -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')"
+source_hash="$(cd -- "$extension_dir" && find package.json package-lock.json tsconfig.json README.md CHANGELOG.md src -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}')"
 installed_extension="$(find "$extension_install_root" -mindepth 1 -maxdepth 1 -type d \
   \( -iname '*custom-robot-operator*' -o -iname '*custom robot operator*' \) \
   -print -quit 2>/dev/null || true)"
