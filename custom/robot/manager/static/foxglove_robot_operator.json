@@ -82,7 +82,7 @@
       "enabledMarkerTopics": [],
       "mode": "fit",
       "pan": {"x": 0, "y": 0},
-      "rotation": 0,
+      "rotation": 90,
       "flipVertical": false,
       "synchronize": false,
       "transformMarkers": false,
@@ -105,7 +105,7 @@
       "enabledMarkerTopics": [],
       "mode": "fit",
       "pan": {"x": 0, "y": 0},
-      "rotation": 0,
+      "rotation": 90,
       "flipVertical": false,
       "synchronize": false,
       "transformMarkers": false,
@@ -122,20 +122,20 @@
   "layout": {
     "direction": "column",
     "first": {
-      "direction": "column",
+      "direction": "row",
       "first": "3D!customrobot",
       "second": {
-        "direction": "row",
+        "direction": "column",
         "first": "ImageViewPanel!leftwrist",
         "second": {
-          "direction": "row",
+          "direction": "column",
           "first": "ImageViewPanel!headcamera",
           "second": "ImageViewPanel!rightwrist",
           "splitPercentage": 50
         },
         "splitPercentage": 33.3333
       },
-      "splitPercentage": 64
+      "splitPercentage": 62
     },
     "second": "custom-robot-operator.Robot Operator!operator",
     "splitPercentage": 66

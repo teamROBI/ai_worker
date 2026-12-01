@@ -108,10 +108,11 @@ browser gamepad support.
   password. Other systems need a manual Desktop install. Local extensions
   require a developer seat. See
   `custom/pc/foxglove/custom_robot_operator/README.md` for details.
-  It arranges the live URDF and lidar point cloud above one horizontal camera
-  row in left wrist, head, right wrist order, with the operator panel below.
-  The panel shows feedback and sensor health, bounded
-  joints and gripper controls, local named poses, keyboard base control, and
+  It arranges the live URDF and lidar point cloud beside the left wrist, head,
+  and right wrist camera views in a vertical column, with the operator panel
+  below. Wrist camera images are rotated for portrait viewing. The panel shows
+  feedback and sensor health alongside bounded joint and gripper controls,
+  local named poses, keyboard base control, and
   gamepad base/lift/head/gripper/Cartesian controls. When enabled, the panel
   also streams mapped Ally gyro RPY data while LB/RB selects an arm. Run
   `custom/pc/ally/scripts/start_ally_gyro_bridge.sh` on the Ally and turn off
