@@ -1,5 +1,5 @@
 import type { PanelExtensionContext } from "@foxglove/extension";
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 
@@ -81,12 +81,14 @@ const CSS = `
   .cro-joint-grid { display: grid; grid-template-columns: repeat(2, minmax(260px, 1fr)); gap: 7px; }
   .cro-joint-group { border: 1px solid #363f49; border-radius: 5px; padding: 6px 7px; min-width: 0; }
   .cro-joint-group h4 { color: #cdd8e4; margin: 0 0 4px; font-size: 11px; }
-  .cro-joint-row { display: grid; grid-template-columns: 84px minmax(80px, 1fr) 52px 56px auto; gap: 6px; align-items: center; min-height: 29px; border-top: 1px solid #303841; }
+  .cro-joint-row { display: grid; grid-template-columns: 68px minmax(40px, 1fr) 48px 54px 54px auto; gap: 5px; align-items: center; min-height: 29px; border-top: 1px solid #303841; }
   .cro-joint-row:first-of-type { border-top: 0; }
   .cro-joint-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b8c4d1; }
   .cro-joint-live { color: #90a1b1; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-  .cro-joint-input { width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+  .cro-joint-input { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
   .cro-joint-row button { padding: 4px 7px; font-size: 10px; }
+  .cro-jog-buttons { display: grid; grid-template-columns: repeat(2, 26px); gap: 3px; }
+  .cro-joint-row .cro-jog-button { padding: 3px; touch-action: none; user-select: none; }
   .cro-grippers { display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)); gap: 7px; margin-top: 7px; }
   .cro-gripper label { display: flex; justify-content: space-between; margin-bottom: 3px; }
   .cro-gripper-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -230,7 +232,8 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
   const [notice, setNotice] = useState("");
   const [targets, setTargets] = useState<Record<string, number>>({});
   const [grippers, setGrippers] = useState({ left: 0, right: 0 });
-  const [duration, setDuration] = useState(0.8);
+  const [jogStep, setJogStep] = useState(0.5);
+  const [motionSpeed, setMotionSpeed] = useState(0.5);
   const [presetName, setPresetName] = useState("");
   const [presets, setPresets] = useState<Preset[]>(initialPresets(null));
   const [selectedPreset, setSelectedPreset] = useState("");
@@ -252,6 +255,8 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
   const gyroDeltaRef = useRef({ roll: 0, pitch: 0, yaw: 0 });
   const pending = useRef(new Map<string, PendingRequest>());
   const requestCounter = useRef(0);
+  const jointJogTimersRef = useRef(new Map<string, number>());
+  const jointJogInFlightRef = useRef(new Set<string>());
   const armedRef = useRef(false);
   const leaseSeenRef = useRef(false);
   const modeRef = useRef(mode);
@@ -379,7 +384,37 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
     });
   }, [fire]);
 
+  const stopJointJog = useCallback((jointName: string) => {
+    const timer = jointJogTimersRef.current.get(jointName);
+    if (timer !== undefined) window.clearInterval(timer);
+    jointJogTimersRef.current.delete(jointName);
+  }, []);
+
+  const stopAllJointJogs = useCallback(() => {
+    for (const timer of jointJogTimersRef.current.values()) window.clearInterval(timer);
+    jointJogTimersRef.current.clear();
+  }, []);
+
+  const sendJointJog = useCallback(async (joint: Joint, direction: -1 | 1) => {
+    if (!armedRef.current || modeRef.current !== "browser" || Date.now() - feedAtRef.current > FEEDBACK_TIMEOUT_MS) {
+      stopJointJog(joint.name);
+      return;
+    }
+    if (jointJogInFlightRef.current.has(joint.name)) return;
+    jointJogInFlightRef.current.add(joint.name);
+    const increment = (joint.unit === "m" ? jogStep / 1000 : (jogStep * Math.PI) / 180) * motionSpeed;
+    try {
+      await request({ op: "jog_joint", joint: joint.name, direction, increment, duration: 0.18 }, 3000);
+      setError("");
+    } catch (jogError) {
+      setError(jogError instanceof Error ? jogError.message : String(jogError));
+    } finally {
+      jointJogInFlightRef.current.delete(joint.name);
+    }
+  }, [jogStep, motionSpeed, request, stopJointJog]);
+
   const stopRobotControl = useCallback(async (message = "Motion control stopped.") => {
+    stopAllJointJogs();
     fire({ op: "base", x: 0, y: 0, yaw: 0, lift_axis: 0, head_pitch_axis: 0, head_yaw_axis: 0 });
     if (activeArmRef.current) fire({ op: "cartesian_release" });
     closeGyroStream();
@@ -395,7 +430,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
     } catch (stopError) {
       setNotice(stopError instanceof Error ? `${message} The manager lease will expire automatically.` : message);
     }
-  }, [closeGyroStream, fire, request]);
+  }, [closeGyroStream, fire, request, stopAllJointJogs]);
 
   useEffect(() => {
     modeRef.current = mode;
@@ -480,6 +515,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
               cartesianReadyRef.current = null;
               closeGyroStream("Control lease ended");
               closeGyroStream("Arm control released");
+              stopAllJointJogs();
               setNotice("The robot control lease ended; enable controls again.");
             }
           }
@@ -495,6 +531,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
 
     return () => {
       context.onRender = previousRender;
+      stopAllJointJogs();
       closeGyroStream("Panel closed");
       fire({ op: "base", x: 0, y: 0, yaw: 0, lift_axis: 0, head_pitch_axis: 0, head_yaw_axis: 0 });
       fire({ op: "stop_control" });
@@ -505,7 +542,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
       pending.current.clear();
       context.unadvertise?.(COMMAND_TOPIC);
     };
-  }, [closeGyroStream, context, fire]);
+  }, [closeGyroStream, context, fire, stopAllJointJogs]);
 
   useEffect(() => {
     managerUrlRef.current = managerUrl.trim().replace(/\/+$/, "");
@@ -811,16 +848,75 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
     }
   }
 
-  async function setJointTarget(joint: Joint) {
-    const shown = targets[joint.name];
+  function durationForTargets(positions: Record<string, number>): number {
+    const joints = robotState?.joints ?? [];
+    const jointsByName = new Map(joints.map((joint) => [joint.name, joint]));
+    let seconds = 0;
+    for (const [name, target] of Object.entries(positions)) {
+      const joint = jointsByName.get(name);
+      if (!joint || joint.position === null || !Number.isFinite(target)) continue;
+      const speed = joint.unit === "m" ? 0.04 : (name.startsWith("finger_") ? 0.55 : 0.35);
+      seconds = Math.max(seconds, Math.abs(target - joint.position) / (speed * motionSpeed));
+    }
+    return Math.max(0.5, Math.min(30, seconds || 0.5));
+  }
+
+  async function commandJointTarget(joint: Joint, shown: number) {
     if (shown === undefined || !Number.isFinite(shown)) return;
+    const [lower, upper] = displayBounds(joint);
+    const bounded = Math.max(lower, Math.min(upper, shown));
+    const position = robotValue(joint, bounded);
+    setTargets((value) => ({ ...value, [joint.name]: bounded }));
     setError("");
     try {
-      await request({ op: "command_joints", positions: { [joint.name]: robotValue(joint, shown) }, duration });
+      await request({ op: "command_joints", positions: { [joint.name]: position }, duration: durationForTargets({ [joint.name]: position }) });
       setNotice(`${joint.name} target sent.`);
     } catch (setErrorValue) {
       setError(setErrorValue instanceof Error ? setErrorValue.message : String(setErrorValue));
     }
+  }
+
+  async function setJointTarget(joint: Joint) {
+    const shown = targets[joint.name];
+    if (shown !== undefined) await commandJointTarget(joint, shown);
+  }
+
+  function beginJointSliderChange(event: ReactPointerEvent<HTMLInputElement>) {
+    event.currentTarget.dataset.pointerStartValue = event.currentTarget.value;
+  }
+
+  function finishJointSliderChange(joint: Joint, event: ReactPointerEvent<HTMLInputElement>) {
+    const slider = event.currentTarget;
+    const startValue = slider.dataset.pointerStartValue;
+    delete slider.dataset.pointerStartValue;
+    if (startValue !== undefined && Number(startValue) !== Number(slider.value)) {
+      void commandJointTarget(joint, Number(slider.value));
+    }
+  }
+
+  function beginJointKeyboardChange(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key) && event.currentTarget.dataset.keyStartValue === undefined) {
+      event.currentTarget.dataset.keyStartValue = event.currentTarget.value;
+    }
+  }
+
+  function finishJointKeyboardChange(joint: Joint, event: ReactKeyboardEvent<HTMLInputElement>) {
+    const slider = event.currentTarget;
+    const startValue = slider.dataset.keyStartValue;
+    delete slider.dataset.keyStartValue;
+    if (startValue !== undefined && Number(startValue) !== Number(slider.value)) {
+      void commandJointTarget(joint, Number(slider.value));
+    }
+  }
+
+  function beginJointJog(joint: Joint, direction: -1 | 1, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button > 0 || !armedRef.current || modeRef.current !== "browser" || Date.now() - feedAtRef.current > FEEDBACK_TIMEOUT_MS) return;
+    event.preventDefault();
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional in embedded panels. */ }
+    stopJointJog(joint.name);
+    void sendJointJog(joint, direction);
+    const timer = window.setInterval(() => { void sendJointJog(joint, direction); }, 220);
+    jointJogTimersRef.current.set(joint.name, timer);
   }
 
   async function setGripper(side: "left" | "right") {
@@ -867,7 +963,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
     const preset = presets.find((item) => item.name === selectedPreset);
     if (!preset) return;
     try {
-      await request({ op: "command_joints", positions: preset.positions, duration });
+      await request({ op: "command_joints", positions: preset.positions, duration: durationForTargets(preset.positions) });
       const next: Record<string, number> = {};
       for (const joint of robotState?.joints ?? []) {
         const value = preset.positions[joint.name];
@@ -916,11 +1012,11 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
             <option value="gamepad">Gamepad</option>
           </select>
         </label>
-        <label>Motion time
-          <select value={duration} disabled={controlDisabled} onChange={(event) => setDuration(Number(event.target.value))}>
-            <option value={0.5}>Fast · 0.5 s</option>
-            <option value={0.8}>Normal · 0.8 s</option>
-            <option value={1.5}>Slow · 1.5 s</option>
+        <label>Motion speed
+          <select value={motionSpeed} disabled={controlDisabled} onChange={(event) => setMotionSpeed(Number(event.target.value))}>
+            <option value={0.5}>Slow</option>
+            <option value={1}>Normal</option>
+            <option value={1.5}>Fast</option>
           </select>
         </label>
         <button disabled={busy || (!armed && (!readyForEnable || !live || !connection.publish))} onClick={() => armed ? void stopRobotControl() : void enableControl()}>
@@ -946,19 +1042,33 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
               <button className="danger" disabled={!selectedPreset} onClick={() => void deletePose()}>Delete</button>
             </div>
             <div className="cro-section-title">Arm, head, and lift targets</div>
+            <div className="cro-toolbar">
+              <label>Jog step
+                <select value={jogStep} disabled={controlDisabled} onChange={(event) => setJogStep(Number(event.target.value))}>
+                  <option value={0.1}>Fine · 0.1</option>
+                  <option value={0.5}>Normal · 0.5</option>
+                  <option value={2}>Coarse · 2</option>
+                </select>
+              </label>
+            </div>
             <div className="cro-joint-grid">
               {groups.map((group) => (
                 <div className="cro-joint-group" key={group.title}>
                   <h4>{group.title}</h4>
                   {group.joints.map((joint) => {
                     const [lower, upper] = displayBounds(joint);
-                    const target = targets[joint.name] ?? (joint.position === null ? 0 : displayValue(joint, joint.position));
+                    const candidate = targets[joint.name];
+                    const target = candidate !== undefined && Number.isFinite(candidate) ? candidate : (joint.position === null ? 0 : displayValue(joint, joint.position));
+                    const inputValue = candidate !== undefined && Number.isFinite(candidate) ? Number(candidate.toFixed(displayPrecision(joint))) : "";
                     return (
                       <div className="cro-joint-row" key={joint.name}>
                         <span className="cro-joint-name" title={joint.name}>{joint.name.replace("arm_l_", "L ").replace("arm_r_", "R ").replace("head_", "Head ").replace("_joint", " ")}</span>
-                        <input type="range" min={lower} max={upper} step={joint.unit === "rad" ? 0.1 : 1} value={Math.max(lower, Math.min(upper, target))} disabled={controlDisabled || !joint.available} onChange={(event) => setTargets((value) => ({ ...value, [joint.name]: Number(event.target.value) }))} aria-label={`${joint.name} target slider`} />
+                        <input type="range" min={lower} max={upper} step={jogStep} value={Math.max(lower, Math.min(upper, target))} disabled={controlDisabled || !joint.available} onChange={(event) => setTargets((value) => ({ ...value, [joint.name]: Number(event.target.value) }))} onPointerDown={beginJointSliderChange} onPointerUp={(event) => finishJointSliderChange(joint, event)} onPointerCancel={(event) => { delete event.currentTarget.dataset.pointerStartValue; }} onKeyDown={beginJointKeyboardChange} onKeyUp={(event) => finishJointKeyboardChange(joint, event)} aria-label={`${joint.name} target slider`} />
                         <span className="cro-joint-live">{formatJoint(joint, joint.position)}</span>
-                        <input className="cro-joint-input" type="number" step={joint.unit === "rad" ? 0.1 : 1} value={Number.isFinite(target) ? Number(target.toFixed(displayPrecision(joint))) : ""} disabled={controlDisabled || !joint.available} onChange={(event) => setTargets((value) => ({ ...value, [joint.name]: Number(event.target.value) }))} aria-label={`${joint.name} target`} />
+                        <input className="cro-joint-input" type="number" step={jogStep} value={inputValue} disabled={controlDisabled || !joint.available} onChange={(event) => setTargets((value) => ({ ...value, [joint.name]: event.target.value.trim() ? Number(event.target.value) : Number.NaN }))} onKeyDown={(event) => { if (event.key === "Enter") void setJointTarget(joint); }} aria-label={`${joint.name} target`} />
+                        <div className="cro-jog-buttons" aria-label={`Jog ${joint.name}`}>
+                          {([-1, 1] as const).map((direction) => <button key={direction} type="button" className="secondary cro-jog-button" title={`Hold to jog ${direction < 0 ? "down" : "up"}`} aria-label={`Jog ${joint.name} ${direction < 0 ? "down" : "up"}`} disabled={controlDisabled || !joint.available} onPointerDown={(event) => beginJointJog(joint, direction, event)} onPointerUp={() => stopJointJog(joint.name)} onPointerCancel={() => stopJointJog(joint.name)} onLostPointerCapture={() => stopJointJog(joint.name)} onBlur={() => stopJointJog(joint.name)} onClick={(event) => { if (event.detail === 0) void sendJointJog(joint, direction); }}> {direction < 0 ? "−" : "+"} </button>)}
+                        </div>
                         <button disabled={controlDisabled || !joint.available} onClick={() => void setJointTarget(joint)}>Set</button>
                       </div>
                     );
@@ -976,7 +1086,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
                 </div>
               ))}
             </div>
-            <div className="cro-note">Current positions are the live feedback values. Sliders and numeric targets send bounded trajectories only when you press Set. Pose files stay in this PC’s browser storage and are separated by robot profile.</div>
+            <div className="cro-note">Drag a slider and release to move. Enter a value and press Set or Enter, or hold −/+ to jog by the selected step. Motion limits and the selected speed apply. Pose files stay in this PC’s browser storage and are separated by robot profile.</div>
           </div>
 
           <div className="cro-card">
@@ -993,10 +1103,10 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
               </div>
               <div className="cro-drive-direction">
                 <span className="spacer" />
-                <button className={pressedKeys.includes("a") ? "active" : ""} disabled={!armed || !live} onMouseDown={() => { pressedKeysRef.current.add("a"); setPressedKeys(Array.from(pressedKeysRef.current)); }} onMouseUp={() => { pressedKeysRef.current.delete("a"); setPressedKeys(Array.from(pressedKeysRef.current)); fire({ op: "base", x: 0, y: 0, yaw: 0 }); }} onMouseLeave={() => { if (pressedKeysRef.current.delete("a")) fire({ op: "base", x: 0, y: 0, yaw: 0 }); }}>A <span className="cro-keycap">A</span></button>
+                <button className={pressedKeys.includes("a") ? "active" : ""} disabled={!armed || !live} onMouseDown={() => { pressedKeysRef.current.add("a"); setPressedKeys(Array.from(pressedKeysRef.current)); }} onMouseUp={() => { pressedKeysRef.current.delete("a"); setPressedKeys(Array.from(pressedKeysRef.current)); fire({ op: "base", x: 0, y: 0, yaw: 0 }); }} onMouseLeave={() => { if (pressedKeysRef.current.delete("a")) fire({ op: "base", x: 0, y: 0, yaw: 0 }); }}>A</button>
                 <span className="spacer" />
                 <span className="spacer" />
-                <button className={pressedKeys.includes("d") ? "active" : ""} disabled={!armed || !live} onMouseDown={() => { pressedKeysRef.current.add("d"); setPressedKeys(Array.from(pressedKeysRef.current)); }} onMouseUp={() => { pressedKeysRef.current.delete("d"); setPressedKeys(Array.from(pressedKeysRef.current)); fire({ op: "base", x: 0, y: 0, yaw: 0 }); }} onMouseLeave={() => { if (pressedKeysRef.current.delete("d")) fire({ op: "base", x: 0, y: 0, yaw: 0 }); }}>D <span className="cro-keycap">D</span></button>
+                <button className={pressedKeys.includes("d") ? "active" : ""} disabled={!armed || !live} onMouseDown={() => { pressedKeysRef.current.add("d"); setPressedKeys(Array.from(pressedKeysRef.current)); }} onMouseUp={() => { pressedKeysRef.current.delete("d"); setPressedKeys(Array.from(pressedKeysRef.current)); fire({ op: "base", x: 0, y: 0, yaw: 0 }); }} onMouseLeave={() => { if (pressedKeysRef.current.delete("d")) fire({ op: "base", x: 0, y: 0, yaw: 0 }); }}>D</button>
                 <span className="spacer" />
               </div>
             </div>
@@ -1007,7 +1117,12 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
             <div className="cro-health">
               {(["left", "right"] as const).map((side) => {
                 const battery = robotState?.batteries[side];
-                return <div className="cro-health-item" key={side}><span>{side === "left" ? "Left battery" : "Right battery"}</span><b>{battery?.percentage !== null && battery?.percentage !== undefined ? `${Math.round(battery.percentage)}% · ${battery.charge_status ?? ""}` : "—"}</b></div>;
+                const chargeStatus = battery?.charge_status?.trim();
+                const knownChargeStatus = chargeStatus && chargeStatus.toLowerCase() !== "unknown" ? chargeStatus : null;
+                const batteryText = battery?.percentage !== null && battery?.percentage !== undefined
+                  ? `${Math.round(battery.percentage * 100)}%${knownChargeStatus ? ` · ${knownChargeStatus}` : ""}`
+                  : "—";
+                return <div className="cro-health-item" key={side}><span>{side === "left" ? "Left battery" : "Right battery"}</span><b>{batteryText}</b></div>;
               })}
             </div>
             <div className="cro-note">Base speed is capped by the manager. Keep a clear area and the physical E-stop within reach.</div>

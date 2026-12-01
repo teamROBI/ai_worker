@@ -439,7 +439,7 @@ function renderBatteries(batteries, hostId = "battery-health") {
     const parts = [];
     if (percentage === null || percentage === undefined) parts.push(present ? "Waiting for data" : "No topic");
     else parts.push(Math.round(percentage * 100) + "%");
-    if (present) parts.push(chargeStatus && chargeStatus !== "Unknown" ? chargeStatus : "Charge status unknown");
+    if (present && chargeStatus && chargeStatus.toLowerCase() !== "unknown") parts.push(chargeStatus);
     if (percentage !== null && percentage !== undefined && value && !value.fresh) parts.push("stale");
     reading.textContent = parts.join(" · ");
     row.append(label, reading);
@@ -655,7 +655,22 @@ function renderJointControlRows(joints) {
         setButton.textContent = "Set";
         setButton.disabled = state.activeSource !== "browser";
 
-        row.append(name, position, slider, numeric, setButton);
+        const jogButtons = document.createElement("div");
+        jogButtons.className = "joint-jog-buttons";
+        [-1, 1].forEach((direction) => {
+          const jogButton = document.createElement("button");
+          jogButton.type = "button";
+          jogButton.className = "button secondary joint-jog-button";
+          jogButton.dataset.joint = joint.name;
+          jogButton.dataset.direction = String(direction);
+          jogButton.textContent = direction < 0 ? "−" : "+";
+          jogButton.title = "Hold to jog " + (direction < 0 ? "down" : "up");
+          jogButton.setAttribute("aria-label", "Jog " + jointShortLabel(joint) + " " + (direction < 0 ? "down" : "up"));
+          jogButton.disabled = state.activeSource !== "browser";
+          jogButtons.append(jogButton);
+        });
+
+        row.append(name, position, slider, numeric, jogButtons, setButton);
         rows.append(row);
       });
       group.append(summary, rows);
@@ -718,7 +733,7 @@ function updateControlUI(ros) {
   $("enable-control").textContent = ownsControl ? "Mode enabled" : "Enable selected mode";
   $("disable-control").disabled = !state.activeSource;
   const browserEnabled = state.activeSource === "browser";
-  $("joint-controls-list").querySelectorAll(".joint-target-slider, .joint-target-number, .joint-set-button").forEach((control) => { control.disabled = !browserEnabled; });
+  $("joint-controls-list").querySelectorAll(".joint-target-slider, .joint-target-number, .joint-set-button, .joint-jog-button").forEach((control) => { control.disabled = !browserEnabled; });
   $("gripper-left").disabled = !browserEnabled;
   $("gripper-right").disabled = !browserEnabled;
   const hasJointFeedback = Boolean(ros && ros.joint_feedback && ros.joint_feedback.available);
@@ -2011,12 +2026,26 @@ function wireEvents() {
     if (slider) setJointTarget(slider.dataset.joint, Number(slider.value)).catch((error) => toast(error.message, true));
   });
   $("joint-controls-list").addEventListener("click", (event) => {
+    const jogButton = event.target.closest(".joint-jog-button");
+    if (jogButton) {
+      if (event.detail === 0) jogSelected(Number(jogButton.dataset.direction), "browser", jogButton.dataset.joint);
+      return;
+    }
     const button = event.target.closest(".joint-set-button");
     if (!button) return;
     const row = button.closest(".joint-control-row");
     const input = row.querySelector(".joint-target-number");
     setJointTarget(button.dataset.joint, input.value.trim() ? Number(input.value) : NaN).catch((error) => toast(error.message, true));
   });
+  $("joint-controls-list").addEventListener("pointerdown", (event) => {
+    const button = event.target.closest(".joint-jog-button");
+    if (!button || button.disabled || event.button > 0) return;
+    event.preventDefault();
+    try { button.setPointerCapture(event.pointerId); } catch { /* Pointer capture is optional. */ }
+    beginJog(Number(button.dataset.direction), button.dataset.joint);
+  });
+  window.addEventListener("pointerup", endJog);
+  window.addEventListener("pointercancel", endJog);
   $("joint-controls-list").addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !event.target.matches(".joint-target-number")) return;
     event.preventDefault();

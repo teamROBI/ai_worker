@@ -82,8 +82,8 @@
       "enabledMarkerTopics": [],
       "mode": "fit",
       "pan": {"x": 0, "y": 0},
-      "rotation": 90,
-      "flipVertical": true,
+      "rotation": 0,
+      "flipVertical": false,
       "synchronize": false,
       "transformMarkers": false,
       "zoom": 1
@@ -105,8 +105,8 @@
       "enabledMarkerTopics": [],
       "mode": "fit",
       "pan": {"x": 0, "y": 0},
-      "rotation": 90,
-      "flipVertical": true,
+      "rotation": 0,
+      "flipVertical": false,
       "synchronize": false,
       "transformMarkers": false,
       "zoom": 1
