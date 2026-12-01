@@ -108,10 +108,10 @@ browser gamepad support.
   password. Other systems need a manual Desktop install. Local extensions
   require a developer seat. See
   `custom/pc/foxglove/custom_robot_operator/README.md` for details.
-  It arranges the live URDF and lidar point cloud on the left, with the left
-  wrist, head, and right wrist camera views in a horizontal row on the right.
-  The operator panel is below. Wrist camera images are rotated for portrait
-  viewing. The panel shows
+  It arranges the live URDF and lidar point cloud on the left. On the right,
+  the left and right wrist views sit side by side above the full-width head
+  camera. The operator panel is below. Wrist camera images are rotated for
+  portrait viewing and to keep them upright. The panel shows
   feedback and sensor health alongside bounded joint and gripper controls,
   local named poses, keyboard base control, and
   gamepad base/lift/head/gripper/Cartesian controls. When enabled, the panel

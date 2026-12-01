@@ -82,7 +82,7 @@
       "enabledMarkerTopics": [],
       "mode": "fit",
       "pan": {"x": 0, "y": 0},
-      "rotation": 90,
+      "rotation": 270,
       "flipVertical": false,
       "synchronize": false,
       "transformMarkers": false,
@@ -105,7 +105,7 @@
       "enabledMarkerTopics": [],
       "mode": "fit",
       "pan": {"x": 0, "y": 0},
-      "rotation": 90,
+      "rotation": 270,
       "flipVertical": false,
       "synchronize": false,
       "transformMarkers": false,
@@ -125,15 +125,15 @@
       "direction": "row",
       "first": "3D!customrobot",
       "second": {
-        "direction": "row",
-        "first": "ImageViewPanel!leftwrist",
-        "second": {
+        "direction": "column",
+        "first": {
           "direction": "row",
-          "first": "ImageViewPanel!headcamera",
+          "first": "ImageViewPanel!leftwrist",
           "second": "ImageViewPanel!rightwrist",
-          "splitPercentage": 66.6667
+          "splitPercentage": 50
         },
-        "splitPercentage": 25
+        "second": "ImageViewPanel!headcamera",
+        "splitPercentage": 50
       },
       "splitPercentage": 58
     },
