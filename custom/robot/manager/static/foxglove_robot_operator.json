@@ -125,17 +125,17 @@
       "direction": "row",
       "first": "3D!customrobot",
       "second": {
-        "direction": "column",
+        "direction": "row",
         "first": "ImageViewPanel!leftwrist",
         "second": {
-          "direction": "column",
+          "direction": "row",
           "first": "ImageViewPanel!headcamera",
           "second": "ImageViewPanel!rightwrist",
-          "splitPercentage": 50
+          "splitPercentage": 66.6667
         },
-        "splitPercentage": 33.3333
+        "splitPercentage": 25
       },
-      "splitPercentage": 62
+      "splitPercentage": 58
     },
     "second": "custom-robot-operator.Robot Operator!operator",
     "splitPercentage": 66
