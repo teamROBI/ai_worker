@@ -204,16 +204,18 @@ with socket.create_connection((sys.argv[1], 8765), timeout=2):
     pass
 PY
   then
-    die "The robot Foxglove bridge is not reachable at ${robot_host}:8765. Start it from the Custom Robot Manager, then retry."
+    die "Cannot reach ${robot_host}:8765 from this PC. Check that the PC is connected to the robot network and the Foxglove bridge is running in the Custom Robot Manager."
   fi
 fi
 
-foxglove_url="https://app.foxglove.dev/~/view?ds=foxglove-websocket&ds.url=ws%3A%2F%2F${robot_host}%3A8765&openIn=desktop"
+foxglove_url="foxglove://open?ds=foxglove-websocket&ds.url=ws%3A%2F%2F${robot_host}%3A8765"
 printf 'Custom Robot Operator is installed and up to date. Opening Foxglove at ws://%s:8765\n' "$robot_host"
-if command -v xdg-open >/dev/null 2>&1; then
+if command -v foxglove-studio >/dev/null 2>&1; then
+  foxglove-studio "$foxglove_url" &
+elif command -v xdg-open >/dev/null 2>&1; then
   xdg-open "$foxglove_url" >/dev/null 2>&1 &
 elif command -v gio >/dev/null 2>&1; then
   gio open "$foxglove_url" >/dev/null 2>&1 &
 else
-  printf 'Open this link in a browser with Foxglove Desktop installed:\n%s\n' "$foxglove_url"
+  printf 'In Foxglove Desktop, choose Open connection → Foxglove WebSocket and enter ws://%s:8765\n' "$robot_host"
 fi

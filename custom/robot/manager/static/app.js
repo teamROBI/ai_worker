@@ -779,10 +779,9 @@ function updateFoxglove(process) {
   $("stop-foxglove").disabled = !running || external;
   const socketUrl = "ws://" + window.location.hostname + ":8765";
   $("foxglove-url").textContent = socketUrl;
-  const deepLink = new URL("https://app.foxglove.dev/~/view");
+  const deepLink = new URL("foxglove://open");
   deepLink.searchParams.set("ds", "foxglove-websocket");
   deepLink.searchParams.set("ds.url", socketUrl);
-  deepLink.searchParams.set("openIn", "desktop");
   $("open-foxglove").href = deepLink.toString();
   const launcherPath = "$HOME/projects/ai_worker/custom/pc/foxglove/scripts/connect_foxglove.sh";
   const fallbackPath = "$HOME/ai_worker/custom/pc/foxglove/scripts/connect_foxglove.sh";

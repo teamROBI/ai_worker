@@ -101,9 +101,9 @@ browser gamepad support.
   `custom/pc/foxglove/scripts/connect_foxglove.sh <robot-ip>` in a terminal on
   the control PC. The launcher checks Node.js/npm dependencies and locally
   installs or refreshes the extension when required, then opens the robot
-  connection. It supports `~/projects/ai_worker` and `~/ai_worker`. A manager
-  page button can open Foxglove, but the browser cannot install extensions on
-  that separate PC. The launcher also installs the official Foxglove Desktop
+  connection in Foxglove Desktop. The launcher and the manager’s Open Foxglove
+  Desktop button both use the local `foxglove://` link. The launcher supports
+  `~/projects/ai_worker` and `~/ai_worker`. It also installs the official Foxglove Desktop
   `.deb` on Ubuntu/Debian if it is missing; `sudo` may ask for the PC user's
   password. Other systems need a manual Desktop install. Local extensions
   require a developer seat. See
