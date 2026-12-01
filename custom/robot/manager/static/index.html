@@ -2,39 +2,67 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <title>Custom Robot Manager</title>
-  <link rel="stylesheet" href="/static/style.css?v=13">
+  <title>AI Worker Console</title>
+  <link rel="icon" href="/static/console.svg" type="image/svg+xml">
+  <script src="/static/layout.js?v=3"></script>
+  <link rel="stylesheet" href="/static/style.css?v=16">
+  <link rel="stylesheet" href="/static/mobile.css?v=3">
 </head>
 <body>
   <div id="app" class="app-shell">
     <aside class="sidebar">
-      <div class="sidebar-brand"><span class="brand-mark small">CR</span><span>Robot Manager</span></div>
+      <div class="sidebar-brand"><img src="/static/console.svg" width="32" height="32" alt=""><span>AI Worker Console</span></div>
       <nav class="nav-list" aria-label="Main navigation">
-        <button class="nav-item active" data-page="dashboard"><span>▦</span>Dashboard</button>
-        <button class="nav-item" data-page="system"><span>⚙</span>System</button>
-        <button class="nav-item" data-page="control"><span>⌖</span>Controls</button>
-        <button class="nav-item" data-page="foxglove"><span>◈</span>Foxglove</button>
-        <button class="nav-item" data-page="recordings"><span>◉</span>Video</button>
-        <button class="nav-item" data-page="topics"><span>≋</span>ROS Topics</button>
+        <a class="nav-item active" href="#dashboard" data-page="dashboard" aria-current="page">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9"/></svg>
+          <span>Home</span>
+        </a>
+        <a class="nav-item" href="#system" data-page="system">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5H4a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h8m0 4H4a1 1 0 0 0-1 1v3a1 1 0 0 0 1 1h8M6 7.5h1m-1 9h1m8-9.5 6 5-6 5z"/></svg>
+          <span>Bringup</span>
+        </a>
+        <a class="nav-item" href="#control" data-page="control">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="2.5"/><path d="M12 8v6m-7 0h14l2 5H3zm1.5 2.5h1"/></svg>
+          <span>Controls</span>
+        </a>
+        <a class="nav-item" href="#foxglove" data-page="foxglove" aria-label="Remote Operations">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 11h2l1.5-3 2.5 5 1.5-2H17m-5 6v4m-4 0h8"/></svg>
+          <span class="desktop-label">Remote Ops</span><span class="mobile-only">Remote</span>
+        </a>
+        <a class="nav-item" href="#recordings" data-page="recordings">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></svg>
+          <span>Video</span>
+        </a>
+        <a class="nav-item" href="#topics" data-page="topics" aria-label="ROS Topics">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M12 7v5m-7 4v-4h14v4"/></svg>
+          <span class="desktop-label">ROS Topics</span><span class="mobile-only">Topics</span>
+        </a>
       </nav>
-      <div class="sidebar-foot"><span class="status-dot" id="connection-dot"></span><span id="connection-label">Connecting…</span></div>
     </aside>
 
     <main class="main-shell">
       <header class="topbar">
-        <div><p class="eyebrow">CUSTOM AI WORKER</p><h1 id="page-title">Dashboard</h1></div>
+        <h1 id="page-title" tabindex="-1">Home</h1>
         <div class="topbar-right">
+          <span class="connection-status" role="status"><span class="status-dot" id="connection-dot" aria-hidden="true"></span><span id="connection-label">Connecting…</span></span>
           <span id="active-profile" class="pill neutral">No follower selected</span>
-          <button class="button icon-button" id="refresh-button" title="Refresh status" aria-label="Refresh status">↻</button>
+          <button class="button secondary" id="refresh-button" aria-label="Refresh status"><span class="desktop-label">Refresh status</span><span class="mobile-only" aria-hidden="true">↻</span></button>
+          <div class="layout-setting"><label for="display-layout">Layout</label><select id="display-layout" aria-label="Display layout"><option value="auto">Auto</option><option value="mobile">Mobile</option><option value="desktop">Desktop</option></select></div>
         </div>
       </header>
+      <p id="status-error" class="status-error hidden"></p>
 
       <section id="page-dashboard" class="page active-page">
-        <article class="panel dashboard-host-panel">
-          <div class="panel-heading"><div><p class="eyebrow">ROBOT PC</p><h2 id="dashboard-host-title">Host system</h2></div><span id="dashboard-docker-pill" class="pill neutral">Checking Docker</span></div>
-          <p id="dashboard-host-subtitle" class="muted">System information is loading.</p>
+        <div class="mobile-views" data-mobile-views="dashboard" role="group" aria-label="Home view">
+          <button type="button" data-view="robot" aria-pressed="true">Robot</button>
+          <button type="button" data-view="host" aria-pressed="false">Host</button>
+          <button type="button" data-view="software" aria-pressed="false">Software</button>
+        </div>
+        <article class="panel dashboard-host-panel" data-mobile-panel="dashboard:host">
+          <div class="panel-heading"><h2 id="dashboard-host-title">Robot PC</h2><span id="dashboard-docker-pill" class="pill neutral">Checking Docker</span></div>
+          <p id="dashboard-host-subtitle" class="muted">Loading robot PC information…</p>
           <div class="dashboard-metric-grid">
             <article class="status-card"><div class="card-heading">Containers</div><strong id="dashboard-container-overview">Checking</strong><small id="dashboard-container-overview-detail">Docker status is loading</small></article>
             <article class="status-card"><div class="card-heading">CPU load</div><strong id="dashboard-cpu">—</strong><small id="dashboard-cpu-detail">—</small></article>
@@ -44,97 +72,116 @@
           </div>
         </article>
 
-        <div class="content-grid two-columns">
-          <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">ROBOT CONFIGURATION</p><h2>Connected robot</h2></div><span id="dashboard-robot-pill" class="pill neutral">Checking</span></div>
+        <div class="content-grid two-columns dashboard-details">
+          <article class="panel" data-mobile-panel="dashboard:robot">
+            <div class="panel-heading"><h2>Robot overview</h2><span id="dashboard-robot-pill" class="pill neutral">Checking</span></div>
             <div class="sensor-row"><span>Follower profile</span><strong id="dashboard-robot-profile">—</strong></div>
-            <div class="sensor-row"><span>Leader</span><strong id="dashboard-leader-status">LG2 · status unavailable</strong></div>
-            <div class="sensor-row"><span>ROS 2</span><strong id="dashboard-ros-status">Waiting</strong></div>
-            <div class="sensor-row"><span>Robot PC internet</span><strong id="dashboard-internet-status" class="dashboard-internet-unknown" title="Checking outbound HTTPS from the Robot PC.">Checking</strong></div>
-            <div class="sensor-row dashboard-active-sensors"><span>Active sensors</span><strong id="dashboard-sensors">—</strong></div>
-            <p class="eyebrow battery-heading">BATTERY HEALTH</p>
-            <div id="dashboard-battery-health" class="battery-list"></div>
+            <div class="sensor-row"><span>LG2 leader</span><strong id="dashboard-leader-status">Checking</strong></div>
+            <div class="sensor-row"><span>Joint feedback</span><strong id="dashboard-ros-status">Waiting</strong></div>
           </article>
-          <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">HOST INFORMATION</p><h2>System details</h2></div></div>
+          <article class="panel" data-mobile-panel="dashboard:host">
+            <div class="panel-heading"><h2>Robot PC details</h2></div>
             <div class="sensor-row"><span>Operating system</span><strong id="dashboard-os">—</strong></div>
             <div class="sensor-row"><span>Architecture</span><strong id="dashboard-architecture">—</strong></div>
             <div class="sensor-row"><span>CPU</span><strong id="dashboard-cpu-model">—</strong></div>
             <div class="sensor-row"><span>Docker Engine</span><strong id="dashboard-docker-version">—</strong></div>
+            <div class="sensor-row"><span>Internet</span><strong id="dashboard-internet-status" class="dashboard-internet-unknown" title="Checking outbound HTTPS from the robot PC.">Checking</strong></div>
           </article>
         </div>
 
-        <article class="panel dashboard-table-panel">
-          <div class="panel-heading"><div><p class="eyebrow">DOCKER</p><h2>Containers</h2></div><span id="dashboard-container-count" class="pill neutral">Checking</span></div>
+        <article class="panel dashboard-table-panel" data-mobile-panel="dashboard:software">
+          <div class="panel-heading"><h2>Docker containers</h2><span id="dashboard-container-count" class="pill neutral">Checking</span></div>
           <div class="topic-table-wrap"><table><thead><tr><th>Container</th><th>State</th><th>Image</th></tr></thead><tbody id="dashboard-container-rows"><tr><td colspan="3" class="muted">Loading container list.</td></tr></tbody></table></div>
         </article>
 
-        <article class="panel dashboard-table-panel">
-          <div class="panel-heading"><div><p class="eyebrow">INSTALLED SOFTWARE</p><h2>Versions and update status</h2></div><span class="pill neutral">Read only</span></div>
+        <article class="panel dashboard-table-panel" data-mobile-panel="dashboard:software">
+          <div class="panel-heading"><h2>Installed software</h2></div>
           <div class="topic-table-wrap"><table><thead><tr><th>Component</th><th>Installed version</th><th>Update status</th></tr></thead><tbody id="dashboard-version-rows"><tr><td colspan="3" class="muted">Loading versions.</td></tr></tbody></table></div>
           <p class="hint">Source update status uses the locally fetched Git tracking reference. Package registry and container registry versions are not queried.</p>
         </article>
       </section>
 
       <section id="page-system" class="page">
-        <div class="status-grid">
-          <article class="status-card"><div class="card-heading"><span>Zenoh</span><span class="status-dot" id="zenoh-dot"></span></div><strong id="zenoh-status">Checking</strong><small id="zenoh-detail">ROS 2 network</small></article>
-          <article class="status-card"><div class="card-heading"><span>AI Worker</span><span class="status-dot" id="worker-dot"></span></div><strong id="worker-status">Checking</strong><small id="worker-detail">Docker container</small></article>
-          <article class="status-card"><div class="card-heading"><span>Follower</span><span class="status-dot" id="follower-dot"></span></div><strong id="follower-status">Stopped</strong><small id="follower-detail">No active profile</small></article>
-          <article class="status-card"><div class="card-heading"><span>LG2 Leader</span><span class="status-dot" id="leader-dot"></span></div><strong id="leader-status">Stopped</strong><small id="leader-detail">Leader service</small></article>
+        <div class="mobile-views" data-mobile-views="system" role="group" aria-label="Bringup view">
+          <button type="button" data-view="bringup" aria-pressed="true">Services</button>
+          <button type="button" data-view="health" aria-pressed="false">Health</button>
+          <button type="button" data-view="logs" aria-pressed="false">Logs</button>
+          <button type="button" data-view="model" aria-pressed="false">3D model</button>
+        </div>
+        <div class="status-grid" data-mobile-panel="system:bringup">
+          <article class="status-card"><div class="card-heading"><span>AI Worker container</span><span class="status-dot" id="worker-dot"></span></div><strong id="worker-status">Checking</strong></article>
           <article class="status-card"><div class="card-heading"><span>ROS 2</span><span class="status-dot" id="ros-dot"></span></div><strong id="ros-status">Waiting</strong><small id="ros-detail">Joint feedback unavailable</small></article>
         </div>
 
         <div class="system-top-grid">
-          <div class="system-controls-stack">
+          <div class="system-controls-stack" data-mobile-panel="system:bringup">
             <article class="panel">
-              <div class="panel-heading"><div><p class="eyebrow">ROBOT STACK</p><h2>Follower bringup</h2></div><div class="inline-actions"><button id="start-zenoh" class="button secondary small-button">Start Zenoh</button><button id="stop-zenoh" class="button danger-outline small-button">Stop</button><span id="bringup-pill" class="pill neutral">Stopped</span></div></div>
-              <label for="profile-select">Follower profile</label>
-              <select id="profile-select">
-                <option value="sg2">SG2</option>
-                <option value="sh5">SH5</option>
-                <option value="sg2l_sh5r" selected>SG2 left · SH5 right</option>
-              </select>
-              <div class="settings-grid">
-                <label class="check-row"><input id="camera-toggle" type="checkbox" checked><span>Start cameras</span></label>
-                <label class="check-row"><input id="lidar-toggle" type="checkbox" checked><span>Start lidar</span></label>
-                <label class="check-row"><input id="init-toggle" type="checkbox" checked><span>Run initial position</span></label>
-                <label class="check-row"><input id="rviz-toggle" type="checkbox"><span>Start RViz</span></label>
+              <div class="panel-heading"><h2>Robot follower</h2><span id="bringup-pill" class="pill neutral">Checking</span></div>
+              <p id="follower-detail" class="service-detail muted" hidden></p>
+              <div class="follower-options">
+                <div class="follower-field">
+                  <label for="profile-select">Follower profile</label>
+                  <select id="profile-select">
+                    <option value="sg2">SG2</option>
+                    <option value="sh5">SH5</option>
+                    <option value="sg2l_sh5r" selected>SG2 left · SH5 right</option>
+                  </select>
+                </div>
+                <div class="settings-grid">
+                  <label class="check-row"><input id="camera-toggle" type="checkbox" checked><span>Start cameras</span></label>
+                  <label class="check-row"><input id="lidar-toggle" type="checkbox" checked><span>Start lidar</span></label>
+                  <label class="check-row"><input id="init-toggle" type="checkbox" checked><span>Move to initial pose</span></label>
+                  <label class="check-row"><input id="rviz-toggle" type="checkbox"><span>Start RViz</span></label>
+                </div>
+                <div class="follower-field">
+                  <label for="init-file">Initial pose file</label>
+                  <input id="init-file" type="text" value="ffw_sg2l_sh5r_follower_initial_positions.yaml" spellcheck="false" aria-describedby="bringup-hint">
+                </div>
               </div>
-              <label for="init-file">Initial position file</label>
-              <input id="init-file" type="text" value="ffw_sg2l_sh5r_follower_initial_positions.yaml" spellcheck="false">
               <div class="button-row">
-                <button id="start-robot" class="button primary">Start selected follower</button>
-                <button id="stop-robot" class="button danger-outline">Stop follower</button>
+                <button id="start-robot" class="button primary" disabled>Start follower</button>
+                <button id="stop-robot" class="button danger-outline" disabled>Stop follower</button>
               </div>
-              <p class="hint">Starting the follower can move the robot. Clear the area and keep the physical E-stop within reach. Camera and lidar nodes are part of the selected bringup.</p>
+              <p id="bringup-hint" class="hint">Starting the follower can move the robot. Clear the area and keep the physical E-stop within reach.</p>
             </article>
 
             <article class="panel">
-              <div class="panel-heading"><div><p class="eyebrow">LEADER</p><h2>LG2 controls</h2></div><span id="leader-pill" class="pill neutral">Stopped</span></div>
+              <div class="panel-heading"><h2>LG2 leader</h2><span id="leader-pill" class="pill neutral">Checking</span></div>
+              <p id="leader-detail" class="service-detail muted" hidden></p>
               <p class="muted">Start the follower before starting the LG2 leader. Stop the leader before enabling manual motion controls.</p>
               <div class="button-row">
-                <button id="start-leader" class="button primary">Start LG2</button>
-                <button id="stop-leader" class="button danger-outline">Stop LG2</button>
+                <button id="start-leader" class="button primary" disabled>Start LG2</button>
+                <button id="stop-leader" class="button danger-outline" disabled>Stop LG2</button>
               </div>
             </article>
+            <details class="panel zenoh-panel">
+              <summary><span class="zenoh-summary">Zenoh network <span id="zenoh-pill" class="pill neutral">Checking</span></span></summary>
+              <p class="hint">Follower and LG2 bringup start Zenoh automatically.</p>
+              <div class="button-row"><button id="start-zenoh" class="button secondary">Start Zenoh</button><button id="stop-zenoh" class="button danger-outline">Stop Zenoh</button></div>
+            </details>
           </div>
 
-          <article class="panel log-panel" id="log-panel">
-            <div class="panel-heading"><div><p class="eyebrow">LIVE PROCESS OUTPUT</p><h2>Bringup terminal</h2></div><div class="inline-actions"><span id="log-state-pill" class="pill neutral">Ready</span><select id="log-role"><option value="follower">Follower</option><option value="leader">LG2 leader</option><option value="moveit">MoveIt</option><option value="zenoh">Zenoh</option><option value="foxglove">Foxglove bridge</option><option value="video_record">Video recording</option></select><button id="refresh-logs" class="button secondary small-button">Refresh</button></div></div>
-            <pre id="log-output" class="log-output">Start a service to view its terminal output.</pre>
+          <article class="panel log-panel" id="log-panel" data-mobile-panel="system:logs">
+            <div class="panel-heading"><h2 id="log-heading">Process logs</h2><span id="log-state-pill" class="pill neutral">Ready</span></div>
+            <div class="log-toolbar"><select id="log-role" aria-label="Process log"><option value="follower">Follower</option><option value="leader">LG2 leader</option><option value="moveit">MoveIt</option><option value="zenoh">Zenoh</option><option value="foxglove">Foxglove bridge</option><option value="video_record">Video recording</option></select><label><input id="log-follow" type="checkbox" checked> Follow output</label><button id="refresh-logs" class="button secondary small-button">Refresh logs</button></div>
+            <p id="log-error" class="error-text hidden" role="status"></p>
+            <pre id="log-output" class="log-output" tabindex="0" aria-labelledby="log-heading">Start a service to see its logs.</pre>
           </article>
         </div>
 
         <div class="system-bottom-grid">
-          <article class="panel robot-viewer-panel">
-            <div class="panel-heading"><div><p class="eyebrow">LIVE ROBOT MODEL</p><h2>3D URDF view</h2></div><div class="inline-actions"><span id="robot-viewer-status" class="pill neutral">Waiting for robot description</span><button id="robot-view-reset" class="button secondary small-button">Reset view</button></div></div>
-            <div class="robot-viewer-stage"><canvas id="robot-viewer-canvas" aria-label="Live three-dimensional robot model"></canvas><div id="robot-viewer-message" class="robot-viewer-message"><span id="robot-viewer-message-text">Start follower bringup to load the active URDF and mesh files.</span><button id="robot-model-retry" class="button secondary small-button hidden" type="button">Retry model load</button></div></div>
-            <p class="hint">The default view keeps the robot's left on screen left. Drag to orbit · scroll to zoom. Meshes render in WebGL.</p>
+          <article class="panel robot-viewer-panel" data-mobile-panel="system:model">
+            <div class="panel-heading"><h2>Live 3D model</h2><div class="inline-actions"><span id="robot-viewer-status" class="pill neutral">Waiting for robot description</span><button id="robot-view-reset" class="button secondary small-button">Reset view</button></div></div>
+            <div class="robot-viewer-stage"><canvas id="robot-viewer-canvas" tabindex="0" aria-label="Live three-dimensional robot model" aria-describedby="robot-viewer-help"></canvas><div id="robot-viewer-message" class="robot-viewer-message"><span id="robot-viewer-message-text">Start the follower to load the live 3D model.</span><button id="robot-model-retry" class="button secondary small-button hidden" type="button">Retry model load</button></div></div>
+            <div class="mobile-only viewer-zoom" role="group" aria-label="Model zoom">
+              <button type="button" class="button secondary" id="robot-zoom-out" aria-label="Zoom out" disabled>−</button>
+              <button type="button" class="button secondary" id="robot-zoom-in" aria-label="Zoom in" disabled>+</button>
+            </div>
+            <p id="robot-viewer-help" class="hint"><span class="desktop-label">Drag or use the arrow keys to orbit. Scroll or press +/− to zoom.</span><span class="mobile-only">Drag the model to orbit. Use the zoom buttons to change its size.</span></p>
           </article>
 
-          <article class="panel robot-health-panel">
-            <div class="panel-heading"><div><p class="eyebrow">ROS HEALTH</p><h2>Robot health</h2></div><span id="ros-health-summary" class="pill neutral">Waiting for ROS</span></div>
+          <article class="panel robot-health-panel" data-mobile-panel="system:health">
+            <div class="panel-heading"><h2>ROS health</h2><span id="ros-health-summary" class="pill neutral">Waiting for ROS</span></div>
             <div class="ros-health-grid">
               <div class="health-group"><p class="eyebrow">CAMERAS</p><div id="camera-health-list" class="topic-health-list"></div></div>
               <div class="health-group"><p class="eyebrow">LIDAR</p><div id="lidar-health-list" class="topic-health-list"></div></div>
@@ -147,24 +194,35 @@
       </section>
 
       <section id="page-control" class="page">
-        <div class="control-warning"><strong>Manual motion control</strong><span>Select a control mode and enable it before moving. The physical E-stop remains the emergency stop.</span></div>
+        <div class="control-warning"><strong>Manual motion control</strong><span class="desktop-label">Select a control mode and enable it before moving. The physical E-stop remains the emergency stop.</span><span class="mobile-only">Keep the physical E-stop within reach.</span></div>
         <article class="panel control-mode-panel">
-          <div class="panel-heading"><div><p class="eyebrow">CONTROL MODE</p><h2>Choose your controls</h2></div><span id="control-owner-pill" class="pill neutral">Disabled</span></div>
-          <div class="control-mode-tabs" role="group" aria-label="Control mode">
-            <button id="mode-browser" class="control-mode-tab active" type="button" aria-pressed="true">Browser + Keyboard</button>
-            <button id="mode-gamepad" class="control-mode-tab" type="button" aria-pressed="false">Gamepad</button>
-          </div>
+          <div class="panel-heading"><h2>Control mode</h2></div>
           <input id="control-source" type="hidden" value="browser">
-          <div class="button-row">
-            <button id="enable-control" class="button primary">Enable selected mode</button>
-            <button id="disable-control" class="button danger-outline">Stop and disable</button>
-            <p id="control-message" class="hint">Robot must be running and joint feedback must be current.</p>
+          <div class="control-station">
+            <div class="control-mode-tabs" role="group" aria-label="Control mode">
+              <button id="mode-browser" class="control-mode-tab active" type="button" aria-pressed="true">Browser + Keyboard</button>
+              <button id="mode-gamepad" class="control-mode-tab" type="button" aria-pressed="false">Gamepad</button>
+            </div>
+            <div class="control-dock">
+              <div class="button-row">
+                <span id="control-owner-pill" class="pill neutral">Disabled</span>
+                <button id="enable-control" class="button primary" disabled>Enable controls</button>
+                <button id="disable-control" class="button danger-outline" disabled>Stop and disable</button>
+              </div>
+            </div>
           </div>
+          <p id="control-message" class="hint" role="status">Robot must be running and joint feedback must be current.</p>
         </article>
 
         <section id="browser-mode-panel" class="control-mode-content browser-control-layout">
-          <article class="panel">
-            <div class="panel-heading compact"><div><p class="eyebrow">JOINT PRESETS</p><h2>Save and restore poses</h2></div></div>
+          <div class="mobile-views" data-mobile-views="browser" role="group" aria-label="Browser controls view">
+            <button type="button" data-view="joints" aria-pressed="true">Joints</button>
+            <button type="button" data-view="grippers" aria-pressed="false">Grippers</button>
+            <button type="button" data-view="poses" aria-pressed="false">Poses</button>
+            <button type="button" data-view="base" aria-pressed="false">Base keys</button>
+          </div>
+          <article class="panel" data-mobile-panel="browser:poses">
+            <div class="panel-heading compact"><h2>Saved poses</h2></div>
             <div class="joint-preset-grid">
               <div><label for="joint-preset-name">Preset name</label><input id="joint-preset-name" type="text" maxlength="40" placeholder="e.g. Ready pose"></div>
               <button id="save-joint-preset" class="button secondary">Save current pose</button>
@@ -174,25 +232,25 @@
             <p id="joint-preset-status" class="hint">Presets are saved on this manager and include active arm, head, lift, and gripper joints.</p>
           </article>
 
-          <article class="panel">
+          <article class="panel joint-control-panel" data-mobile-panel="browser:joints">
             <div class="panel-heading"><div><p class="eyebrow">BROWSER JOINT CONTROL</p><h2>Robot joints</h2></div></div>
             <div class="joint-motion-settings">
               <div class="joint-step-row"><label for="joint-step">Jog step</label><select id="joint-step"><option value="0.1">Fine · 0.1</option><option value="0.5" selected>Normal · 0.5</option><option value="2">Coarse · 2</option></select></div>
               <div class="joint-step-row"><label for="joint-motion-speed">Motion speed</label><select id="joint-motion-speed"><option value="0.5" selected>Slow</option><option value="1">Normal</option><option value="1.5">Fast</option></select></div>
             </div>
-            <p class="hint">Releasing a slider sends its target. Enter a value and press Set or Enter for an exact target. Motion speed scales target moves and repeated jog steps; Slow is the default.</p>
+            <p class="hint"><span class="desktop-label">Releasing a slider sends its target. Enter a value and press Set or Enter for an exact target. Motion speed scales target moves and repeated jog steps; Slow is the default.</span><span class="mobile-only">Sliders send on release. Enter a target and tap Set to send an exact value.</span></p>
             <div id="joint-controls-list" class="joint-control-groups" aria-label="Individual robot joint controls"></div>
             <p id="joint-availability" class="hint">Waiting for joint feedback.</p>
           </article>
 
           <div class="browser-control-bottom">
-            <article class="panel">
+            <article class="panel" data-mobile-panel="browser:grippers">
               <div class="panel-heading compact"><div><p class="eyebrow">GRIPPERS</p><h2>Open / close</h2></div></div>
               <div class="gripper-control"><label for="gripper-left"><span id="gripper-left-label">Left · 2F gripper</span><output id="gripper-left-value">0%</output></label><input id="gripper-left" type="range" min="0" max="100" value="0"><div class="range-labels"><span>Open</span><span>Closed</span></div></div>
               <div class="gripper-control"><label for="gripper-right"><span id="gripper-right-label">Right · SH5 hand</span><output id="gripper-right-value">0%</output></label><input id="gripper-right" type="range" min="0" max="100" value="0"><div class="range-labels"><span>Open</span><span>Closed</span></div></div>
             </article>
 
-            <article class="panel">
+            <article class="panel" data-mobile-panel="browser:base">
               <div class="panel-heading"><div><p class="eyebrow">KEYBOARD BASE CONTROL</p><h2>Drive the base</h2></div></div>
               <p class="muted">Drive the mobile base with the keyboard while browser joint controls remain available.</p>
               <div class="base-key-guide" aria-label="Keyboard driving keys">
@@ -206,29 +264,36 @@
         </section>
 
         <section id="gamepad-mode-panel" class="control-mode-content hidden">
+          <div class="mobile-views" data-mobile-views="gamepad" role="group" aria-label="Gamepad controls view">
+            <button type="button" data-view="controller" aria-pressed="true">Controller</button>
+            <button type="button" data-view="moveit" aria-pressed="false">MoveIt</button>
+          </div>
           <div class="content-grid two-columns">
-            <article class="panel">
+            <article class="panel" data-mobile-panel="gamepad:controller">
               <div class="panel-heading"><div><p class="eyebrow">ROG XBOX ALLY X</p><h2>Controller mapping</h2></div><div class="inline-actions"><span id="gamepad-status" class="pill neutral">No gamepad</span><span id="gamepad-arm-mode-status" class="pill neutral">Arm selection idle</span></div></div>
               <div class="gamepad-layout-row"><label for="gamepad-layout-select">Controller input layout</label><select id="gamepad-layout-select"><option value="auto">Automatic</option><option value="ally-xinput">ROG Ally raw · triggers on axes 2/5</option><option value="sdl">Raw SDL · triggers on axes 4/5</option></select></div>
-              <p id="gamepad-input-detail" class="hint">Connect the Ally controller to view its browser input mapping.</p>
               <p id="gamepad-joint-status" class="hint">Lift uses the right stick vertically. Hold the D-pad to move the head.</p>
-              <div class="gamepad-map-grid">
-                <div><strong>Left stick</strong><span>Base linear X / Y</span></div>
-                <div><strong>Right stick</strong><span>X turns the base · Y moves the lift up / down</span></div>
-                <div><strong>LT / RT</strong><span>Analog gripper control in base mode; ignored while LB/RB selects an arm</span></div>
-                <div><strong>LB / RB</strong><span>Hold LB for left arm · hold RB for right arm</span></div>
-                <div><strong>D-pad</strong><span>Head pitch / yaw</span></div>
-                <div><strong>Right stick Y + LB / RB</strong><span>Moves the selected end-effector vertically</span></div>
-              </div>
-              <p class="hint">LB and RB are read from the controller's shoulder buttons. Their button numbers and live values are shown above. Start MoveIt and wait for Ready before testing arm motion. If the D-pad values do not match, choose the matching controller layout.</p>
+              <details class="layout-disclosure" open>
+                <summary class="mobile-only">Button mapping and diagnostics</summary>
+                <p id="gamepad-input-detail" class="hint">Connect the Ally controller to view its browser input mapping.</p>
+                <div class="gamepad-map-grid">
+                  <div><strong>Left stick</strong><span>Base linear X / Y</span></div>
+                  <div><strong>Right stick</strong><span>X turns the base · Y moves the lift up / down</span></div>
+                  <div><strong>LT / RT</strong><span>Analog gripper control in base mode; ignored while LB/RB selects an arm</span></div>
+                  <div><strong>LB / RB</strong><span>Hold LB for left arm · hold RB for right arm</span></div>
+                  <div><strong>D-pad</strong><span>Head pitch / yaw</span></div>
+                  <div><strong>Right stick Y + LB / RB</strong><span>Moves the selected end-effector vertically</span></div>
+                </div>
+                <p class="hint">LB and RB are read from the controller's shoulder buttons. Their button numbers and live values are shown above. Start MoveIt and wait for Ready before testing arm motion. If the D-pad values do not match, choose the matching controller layout.</p>
+                <p class="hint">The left stick combines X and Y for diagonal driving. The right stick streams lift targets at 100 Hz. When LB or RB is held, its Y axis moves the selected end-effector in Z instead. Center the sticks to stop.</p>
+              </details>
               <div class="gyro-setting">
                 <label><input id="gyro-sensor-toggle" type="checkbox"> Use the Ally gyro sensor directly for wrist rotation</label>
                 <small>From an ai_worker checkout on the Ally, run <code>custom/pc/ally/scripts/start_ally_gyro_bridge.sh</code>. Open this page on the Ally and turn off HHD motion input. Hold LB or RB to rotate that wrist. Live roll, pitch, and yaw rates appear below.</small>
                 <span id="gyro-stream-status" class="hint">Direct gyro input is off.</span>
               </div>
-              <p class="hint">The left stick combines X and Y for diagonal driving. The right stick streams lift targets at 100 Hz. When LB or RB is held, its Y axis moves the selected end-effector in Z instead. Center the sticks to stop.</p>
             </article>
-            <article class="panel">
+            <article class="panel" data-mobile-panel="gamepad:moveit">
               <div class="panel-heading"><div><p class="eyebrow">CARTESIAN ARM SUPPORT</p><h2>MoveIt</h2></div><span id="moveit-pill" class="pill neutral">Stopped</span></div>
               <p id="moveit-detail" class="muted">End-effector mode needs the MoveIt inverse-kinematics service.</p>
               <div class="button-row"><button id="start-moveit" class="button primary">Start MoveIt</button><button id="stop-moveit" class="button danger-outline">Stop MoveIt</button></div>
@@ -242,25 +307,41 @@
       <section id="page-foxglove" class="page">
         <div class="content-grid two-columns">
           <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">LIVE VISUALIZATION</p><h2>Foxglove</h2></div><span id="foxglove-pill" class="pill neutral">Stopped</span></div>
-            <p class="muted">Start the ROS WebSocket bridge in ai_worker, then connect Foxglove Desktop from a computer on the robot network. The custom layout combines the live model, lidar, all three cameras, robot health, joint targets, grippers, base/gamepad controls, and optional Ally gyro wrist rotation.</p>
+            <div class="panel-heading"><h2>Foxglove bridge</h2><span id="foxglove-pill" class="pill neutral">Stopped</span></div>
+            <p class="muted" id="foxglove-help">Start the bridge, then open Foxglove Desktop on a control PC connected to the robot network.</p>
             <div class="button-row"><button id="start-foxglove" class="button primary">Start Foxglove bridge</button><button id="stop-foxglove" class="button danger-outline">Stop bridge</button></div>
-            <div class="connection-box"><span>WebSocket</span><code id="foxglove-url">ws://robot:8765</code><button id="copy-foxglove" class="button secondary small-button">Copy</button></div>
-            <div class="foxglove-launcher">
-              <div class="panel-heading"><div><p class="eyebrow">CONTROL PC SETUP</p><h3>Check requirements and connect</h3></div><button id="copy-foxglove-launch" class="button secondary small-button">Copy command</button></div>
-              <p class="hint">Run this command in a terminal on the control PC. It checks for Foxglove Desktop, Node.js, and extension dependencies; installs missing requirements, refreshes the Custom Robot Operator extension when needed, then opens this robot connection. On Ubuntu/Debian, installing the desktop app may ask for your sudo password. It supports checkouts at <code>~/projects/ai_worker</code> and <code>~/ai_worker</code>. The manager page cannot install software on the PC from inside the browser.</p>
-              <pre id="foxglove-launch-command" class="foxglove-launch-command"></pre>
-            </div>
+            <div class="connection-box" id="foxglove-address"><span>WebSocket address</span><code id="foxglove-url">ws://robot:8765</code><button id="copy-foxglove" class="button secondary small-button" aria-label="Copy WebSocket address">Copy</button></div>
             <a id="open-foxglove" class="button secondary full-link">Open Foxglove Desktop</a>
-            <p class="hint"><strong>First time on this PC:</strong> after the launcher installs the extension, import <code>custom/robot/manager/static/foxglove_robot_operator.json</code> from this Git checkout using <strong>Layouts → Import from file</strong>. Foxglove keeps the layout locally; re-import only after a layout update. Local extension installation requires a Foxglove developer seat. Automatic Desktop installation supports Ubuntu/Debian; on another OS, install it from <a href="https://foxglove.dev/download" target="_blank" rel="noopener">foxglove.dev/download</a>. See <code>custom/pc/foxglove/custom_robot_operator/README.md</code>.</p>
+            <details class="foxglove-launcher layout-disclosure" id="foxglove-setup" open>
+              <summary class="mobile-only">Control PC setup</summary>
+              <div class="panel-heading"><h3>Set up the control PC</h3><button id="copy-foxglove-launch" class="button secondary small-button">Copy setup command</button></div>
+              <p class="hint">Run this command in a terminal on the control PC. The launcher checks Foxglove Desktop, Node.js, and the operator extension before opening the robot connection. It supports checkouts at <code>~/projects/ai_worker</code> and <code>~/ai_worker</code>. On Ubuntu or Debian it can install Foxglove Desktop and may ask for your sudo password.</p>
+              <pre id="foxglove-launch-command" class="foxglove-launch-command"></pre>
+              <p class="hint foxglove-first-time">The Custom Robot Operator extension requires a Foxglove developer seat. After setup, use <strong>Layouts → Import from file</strong> to open <code>custom/robot/manager/static/foxglove_robot_operator.json</code>. Import once on each PC and again when the layout file changes. For other operating systems, use the <a href="https://foxglove.dev/download" target="_blank" rel="noopener">Foxglove Desktop download</a>.</p>
+            </details>
           </article>
-          <article class="panel"><p class="eyebrow">VISUALIZATION NOTES</p><h2>Remote operator view</h2><p class="muted">The Foxglove layout is designed to inspect and operate the robot when it is outside your direct view. Keep the 3D model, point cloud, left wrist, head, and right wrist images visible together. The Operator panel includes live sensor/robot health and manager-checked controls.</p><p class="hint">This bridge listens on port 8765. The manager installs it inside the current ai_worker container if needed; after a recreated container, start Foxglove again to reinstall. Foxglove client publishing is limited to the manager command topic. Direct Ally gyro samples stream from this manager only while an arm is selected and the panel toggle is enabled. Use the view only on the trusted robot network, and keep the physical E-stop accessible.</p></article>
+          <article class="panel">
+            <div class="panel-heading"><h2>Operator workspace</h2></div>
+            <p class="muted">The layout brings the live 3D model, lidar point cloud, and all three cameras together. The Custom Robot Operator panel shows sensor health and provides joint, gripper, base, and gamepad controls.</p>
+            <p class="hint">Use the workspace on the trusted robot network and keep the physical E-stop accessible. Robot commands from Foxglove go through the console’s control checks. Ally gyro input is available when you enable it and select an arm.</p>
+          </article>
         </div>
       </section>
 
       <section id="page-recordings" class="page">
-        <article class="panel video-preview-panel">
-          <div class="panel-heading"><div><p class="eyebrow">LIVE CAMERAS</p><h2>Camera views</h2></div><span id="camera-preview-pill" class="pill neutral">Preview off</span></div>
+        <div class="mobile-views" data-mobile-views="video" role="group" aria-label="Video view">
+          <button type="button" data-view="live" aria-pressed="true">Live</button>
+          <button type="button" data-view="record" aria-pressed="false">Record<span id="mobile-recording-indicator" class="mobile-recording-indicator hidden"><span class="sr-only"> (recording active)</span></span></button>
+          <button type="button" data-view="library" aria-pressed="false">Library</button>
+        </div>
+        <article class="panel video-preview-panel" data-mobile-panel="video:live">
+          <div class="panel-heading"><h2>Live cameras</h2><span id="camera-preview-pill" class="pill neutral">Preview off</span></div>
+          <div class="mobile-only camera-selection">
+            <label for="live-camera-select">Camera</label>
+            <select id="live-camera-select">
+              <option value="all">All cameras</option><option value="head">Head</option><option value="left">Left wrist</option><option value="right">Right wrist</option>
+            </select>
+          </div>
           <div id="camera-preview-grid" class="video-camera-grid">
             <article class="video-camera-tile" data-camera="left">
               <div class="camera-tile-heading"><strong>Left wrist</strong><span id="camera-left-rec" class="recording-indicator hidden">REC</span><small id="camera-left-state">Waiting</small></div>
@@ -275,21 +356,22 @@
               <div class="camera-view wrist-view"><span id="camera-right-placeholder" class="camera-view-placeholder">Waiting for right wrist camera</span><img id="camera-preview-right" class="camera-live-image rotate-live hidden" alt="Live right wrist camera preview"></div>
             </article>
           </div>
-          <p class="hint">Live preview runs only while this Video page is open. Wrist feeds and saved wrist videos are displayed in portrait.</p>
+          <p class="hint">Keep the live view open to see new frames. Wrist feeds and saved wrist videos are shown in portrait.</p>
         </article>
 
-        <div class="content-grid two-columns">
-          <article class="panel">
-            <div class="panel-heading"><div><p class="eyebrow">CAMERA VIDEO</p><h2>New recording</h2></div><span id="recording-pill" class="pill neutral">Ready</span></div>
+        <div class="content-grid two-columns video-management">
+          <article class="panel" data-mobile-panel="video:record">
+            <div class="panel-heading"><h2>Record cameras</h2><span id="recording-pill" class="pill neutral">Ready</span></div>
             <label for="recording-name">Recording name</label><input id="recording-name" type="text" placeholder="recording_YYYYMMDD_HHMMSS" maxlength="60">
             <div class="settings-grid camera-checks"><label class="check-row"><input type="checkbox" value="left" checked><span>Left wrist</span></label><label class="check-row"><input type="checkbox" value="head" checked><span>Head</span></label><label class="check-row"><input type="checkbox" value="right" checked><span>Right wrist</span></label></div>
-            <div class="button-row"><button id="start-recording" class="button primary">Start video recording</button><button id="stop-recording" class="button danger-outline">Stop and save</button></div>
+            <div class="button-row"><button id="start-recording" class="button primary">Start recording</button><button id="stop-recording" class="button danger-outline">Stop and save</button></div>
             <p class="hint">Selected camera videos are saved together in one recording. No ROS data or robot motion is recorded.</p>
           </article>
-          <article class="panel"><div class="panel-heading"><div><p class="eyebrow">VIDEO LIBRARY</p><h2>Playback</h2></div><button id="refresh-videos" class="button secondary small-button">Refresh</button></div><div id="video-list" class="video-list"><p class="muted">No recordings found.</p></div></article>
+          <article class="panel" data-mobile-panel="video:library"><div class="panel-heading"><h2>Recording library</h2><button id="refresh-videos" class="button secondary small-button" aria-label="Refresh recordings">Refresh</button></div><div id="video-list" class="video-list"><p class="muted">No recordings found.</p></div></article>
         </div>
-        <article class="panel video-player-panel hidden" id="video-playback-panel">
-          <div class="panel-heading"><div><p class="eyebrow">SYNCHRONIZED PLAYBACK</p><h2 id="video-title">Recording</h2></div><button id="close-video" class="button secondary small-button">Close</button></div>
+        <article class="panel video-player-panel hidden" id="video-playback-panel" data-mobile-panel="video:library">
+          <div class="panel-heading"><h2 id="video-title">Recording</h2><button id="close-video" class="button secondary small-button">Close</button></div>
+          <div class="mobile-only camera-selection"><label for="playback-camera-select">Camera</label><select id="playback-camera-select"></select></div>
           <div id="video-playback-grid" class="video-camera-grid playback-grid"></div>
           <div class="video-playback-controls"><button id="video-play-pause" class="button secondary" disabled>Play all</button><input id="video-playback-seek" type="range" min="0" max="0" step="0.05" value="0" aria-label="Seek all camera views"><span id="video-playback-time">0:00 / 0:00</span></div>
         </article>
@@ -297,10 +379,14 @@
 
       <section id="page-topics" class="page">
         <article class="panel">
-          <div class="panel-heading"><div><p class="eyebrow">READ ONLY</p><h2>ROS 2 topic inspector</h2></div><button id="refresh-topics" class="button secondary small-button">Refresh topics</button></div>
-          <div class="topic-tools"><input id="topic-filter" type="search" placeholder="Filter by topic or type"><span id="topic-inspector-status" class="muted">Connect ROS 2 to discover topics.</span></div>
-          <div class="topic-table-wrap"><table><thead><tr><th>Topic</th><th>Type</th><th>Publishers</th><th>Subscribers</th><th></th></tr></thead><tbody id="topic-rows"><tr><td colspan="5" class="muted">Waiting for ROS 2.</td></tr></tbody></table></div>
-          <div class="topic-value-panel"><div class="panel-heading compact"><div><p class="eyebrow">LATEST MESSAGE</p><h3 id="selected-topic-name">No topic selected</h3></div><span id="selected-topic-type" class="pill neutral"></span></div><pre id="topic-value" class="topic-value">Choose a topic to inspect its latest message.</pre></div>
+          <div class="panel-heading"><h2>Topic inspector</h2><button id="refresh-topics" class="button secondary small-button">Refresh topics</button></div>
+          <div class="mobile-views" data-mobile-views="topics" role="group" aria-label="Topics view">
+            <button type="button" data-view="list" aria-pressed="true">Find topics</button>
+            <button type="button" data-view="message" aria-pressed="false">Latest message</button>
+          </div>
+          <div class="topic-tools" data-mobile-panel="topics:list"><input id="topic-filter" type="search" aria-label="Filter by topic or type" placeholder="Filter by topic or type"><span id="topic-inspector-status" class="muted">Connect ROS 2 to discover topics.</span></div>
+          <div class="topic-table-wrap" data-mobile-panel="topics:list"><table class="topic-inspector-table"><thead><tr><th>Topic</th><th>Type</th><th>Publishers</th><th>Subscribers</th><th></th></tr></thead><tbody id="topic-rows"><tr><td colspan="5" class="muted">Waiting for ROS 2.</td></tr></tbody></table></div>
+          <div class="topic-value-panel" data-mobile-panel="topics:message"><div class="panel-heading compact"><div><p class="eyebrow">LATEST MESSAGE</p><h3 id="selected-topic-name" tabindex="-1">No topic selected</h3></div><span id="selected-topic-type" class="pill neutral"></span></div><pre id="topic-value" class="topic-value">Choose a topic to inspect its latest message.</pre></div>
         </article>
       </section>
     </main>
@@ -315,7 +401,7 @@
     </div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/static/robot_viewer.js?v=5"></script>
-  <script src="/static/app.js?v=19"></script>
+  <script src="/static/robot_viewer.js?v=6"></script>
+  <script src="/static/app.js?v=25"></script>
 </body>
 </html>

@@ -76,6 +76,11 @@ if (( CERT_CURRENT == 0 )); then
   chmod 600 "${KEY_FILE}" "${CERT_FILE}"
 fi
 
+# Publish only the public certificate into the user service's runtime directory.
+if [[ -n "${CUSTOM_MANAGER_SERVICE_CERT:-}" ]]; then
+  ln -sfn -- "$CERT_FILE" "$CUSTOM_MANAGER_SERVICE_CERT"
+fi
+
 printf 'Custom Robot Manager will listen on port %s.\n' "${MANAGER_PORT}"
 if [[ "${MANAGER_HOST}" != "0.0.0.0" && "${MANAGER_HOST}" != "::" ]]; then
   printf 'Open https://%s:%s in a browser.\n' "${MANAGER_HOST}" "${MANAGER_PORT}"

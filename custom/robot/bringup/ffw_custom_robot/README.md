@@ -5,6 +5,10 @@ separate from the ROBOTIS packages. It depends on the official `ffw_bringup`
 and `ffw_description` packages for shared nodes, launches, meshes, and URDF
 components.
 
+In [AI Worker Console](../../manager/README.md), choose **SG2 left · SH5 right**
+under **Bringup → Follower profile**, then start the follower. Use the health,
+log, and 3D model views to check the launch.
+
 After entering the `ai_worker` container, build and launch the mixed-gripper
 bringup with one command:
 

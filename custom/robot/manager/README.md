@@ -1,24 +1,26 @@
-# Custom Robot Manager
+# AI Worker Console
 
-The lightweight manager runs on the Robot PC host. It serves a browser UI and
-uses Docker exec to connect to ROS 2 in the `ai_worker` container. It does not
-need a Cyclo Manager extension or a rebuild of the Docker image.
+AI Worker Console runs on the Robot PC host and connects to ROS 2 in the
+`ai_worker` container through Docker. It supports SG2, SH5, and the mixed
+SG2-left / SH5-right setup. Use the HTTPS dashboard in a browser or in the
+[Ubuntu desktop app](../../pc/manager-app/README.md).
 
 ## Start
 
-From the repository root on the Robot PC host, run:
+For a manual session, run the launcher from the repository root on the Robot PC host.
 
 ```bash
 custom/robot/scripts/run_custom_manager.sh
 ```
 
-Open one of the HTTPS addresses printed by the script from a browser on the
-robot network and trust the locally generated certificate once. No login is
-required. Keep the script's terminal open and press Ctrl-C to exit. The script
-can also be run by absolute path from any directory.
+Open one of the HTTPS addresses printed by the script in a browser on the
+robot network. The default port is `8443`. Trust the robot's locally generated
+certificate before connecting. Keep the terminal open and press Ctrl-C to exit.
+You can also run the launcher by absolute path.
 
-The manager has no access control. Any device that can reach its port can use
-its robot controls, so run it only on a trusted robot network.
+Run the console on a trusted robot network. Any device that can reach the
+console port can use its robot controls. Submit commands from the console's
+own HTTPS page.
 
 The launcher requires host `python3`, Docker access, and `openssl`. It keeps its
 HTTPS certificate and private key under `${XDG_STATE_HOME:-~/.local/state}`;
@@ -26,25 +28,63 @@ neither key is stored in this repository. Set `CUSTOM_MANAGER_HOST` and
 `CUSTOM_MANAGER_PORT` to change the bind address or port. HTTPS is needed for
 browser gamepad support.
 
+## Managed service
+
+Install the systemd user service on the robot to let the console run
+independently of an SSH terminal. Run the installer from the repository root
+as the user that runs Docker and accepts your SSH connection.
+
+~~~bash
+custom/robot/manager/install_service.sh
+systemctl --user start ai-worker-robot-manager.service
+~~~
+
+Use `systemctl --user stop ai-worker-robot-manager.service` to stop it and
+`journalctl --user -u ai-worker-robot-manager.service` to view its logs.
+To set `CUSTOM_MANAGER_HOST` or `CUSTOM_MANAGER_PORT` for the service, put
+one `NAME=value` assignment per line in
+`~/.config/ai-worker-robot-manager/manager.env`. If you use `XDG_CONFIG_HOME`,
+put the file under that directory. Restart the service to pick up configuration
+and server changes after updating the robot checkout. Rerun the installer if
+the checkout moves or the service unit changes.
+
+The [Ubuntu desktop app](../../pc/manager-app/README.md) can start, stop, and
+restart this same service over SSH. Its **Open offline preview** button loads
+the bundled dashboard with sample data before connecting to a robot.
+
+## Display layouts
+
+Choose **Layout → Mobile** on an Ally, tablet, or phone. **Auto** uses Mobile
+for narrow or short viewports and compact touch screens. Choose **Desktop**
+to use the full panels. The manager saves this preference for the current
+browser or desktop app.
+
+Mobile puts navigation along the bottom in portrait and on the side on short
+landscape screens. **Bringup** groups **Services**, **Health**, **Logs**, and
+**3D model** so you can check the robot after a launch. **Controls** gives joints,
+grippers, poses, and base keys their own views and keeps **Stop and disable**
+visible as you scroll. **Video** has **Live**, **Record**, and **Library** views.
+Choosing a single live camera sends image data only for that camera.
+
 ## Functions
 
-- The Dashboard shows Robot PC health, the selected robot and LG2 leader, Docker
-  containers, installed software versions, and the source update status against
-  the locally fetched Git reference. Version information is read only; package
-  and container registries are not queried.
-  It also checks outbound HTTPS connectivity from the Robot PC every 30 seconds;
-  this status reflects the host connection, not a separate check inside Docker.
-- The System page groups follower/LG2/Zenoh bringup, live ROS health, a
+- **Home** shows the follower profile, LG2 leader state, joint feedback, and
+  robot PC metrics. **Software** lists Docker containers, installed software
+  versions, and source update status from the locally fetched Git tracking
+  reference. The console checks outbound HTTPS from the robot PC every 30 seconds.
+- **Bringup** groups follower, LG2, and Zenoh start and stop controls, ROS health, a
   terminal-style view of the selected process command and its combined
-  stdout/stderr as it runs, and a 3D view of the active URDF. The browser renders
+  stdout/stderr as it runs, and a 3D view of the active URDF. Scroll up or turn
+  off **Follow output** to read earlier logs. In the 3D view, drag or use the
+  arrow keys to orbit, and scroll or press +/− to zoom. The browser renders
   STL, OBJ, and Collada meshes from the checked-out source packages and installed
   ROS shares, including symlinked assets within the ROS workspace or an ament
   install prefix. WebGL draws the complete mesh geometry on the GPU. Package and
   file URIs work offline; the model view does not depend on a CDN.
-- ROS health lists the head and wrist cameras, left/right and merged lidar
-  feeds, `/joint_states`, each joint command controller route, and left/right
-  battery state individually. Feed status checks the expected topic publisher;
-  joint feedback also checks message freshness.
+- **Bringup → Health** lists the head and wrist cameras, left/right and merged
+  lidar feeds, `/joint_states`, joint command routes, and both battery
+  percentages. It flags missing or stale battery data. Feed status checks the
+  expected ROS publishers, and the joint check also reads message freshness.
 - Start SG2, SH5, or mixed SG2-left / SH5-right follower bringup, including the
   selected camera and lidar launches and optional initial pose / RViz settings.
 - Start or stop the LG2 leader and Zenoh daemon.
@@ -53,7 +93,9 @@ browser gamepad support.
   drive the mobile base from the keyboard. Arrow keys move the base linearly;
   A/D turn. Joint target and pose moves use a selectable Slow / Normal / Fast
   speed, and their trajectory duration scales with the largest requested joint
-  movement. The selected speed also scales repeated jog steps.
+  movement. The selected speed also scales repeated jog steps. Saved poses are
+  grouped by profile and stored in `custom/robot/manager/state/joint_presets.json`
+  on the robot PC.
 - Choose Gamepad as the other control mode. The left stick drives linear X/Y;
   diagonal stick movement is combined and speed-limited. Right-stick X turns
   the base and right-stick Y moves the lift with the same continuous setpoint
@@ -66,32 +108,29 @@ browser gamepad support.
   endpoint velocities and seeds each IK request from the previous joint target.
   Smoothness is still limited by per-update IK latency; a full MoveIt Servo path
   is a future improvement.
-- Direct wrist gyro input reads the Ally X BMI323 through Linux IIO. Run
-  `custom/pc/ally/scripts/start_ally_gyro_bridge.sh` from an ai_worker checkout
-  on the Ally and open this manager page in the Ally's browser. The bridge sleeps
-  until the Controls page requests gyro data while an arm is selected, and stops
-  sampling when control ends or the manager heartbeat is lost. Turn off HHD
-  motion input while this bridge reads the sensor. Enable "Use the Ally gyro
-  sensor directly" and hold
-  LB or RB to rotate that wrist; live roll, pitch, and yaw rates appear below.
-  HHD reads and maps the Ally gyro internally for controller motion features,
-  but does not expose its raw live samples to this manager.
+- Direct wrist gyro input reads the Ally X BMI323 through Linux IIO. Follow the
+  [Ally gyro guide](../../pc/ally/README.md) to start the bridge and disable HHD
+  motion input while it runs. Enable **Use the Ally gyro sensor directly** in
+  Gamepad and hold LB or RB to select a wrist. The panel shows live roll, pitch,
+  and yaw rates and stops sampling when control ends or its heartbeat expires.
 - MoveIt arm control uses the SG2 arm kinematics, which also match the arms in
   the SG2-left / SH5-right custom profile. SH5-only MoveIt configuration is
   not currently available.
-- Start and stop the Foxglove bridge, record camera video, play saved video, and
-  inspect ROS 2 topics in read-only mode. Starting Foxglove installs the
+- Use **Remote Ops** to start the Foxglove bridge and open the operator workspace.
+  Starting the bridge installs the
   `ros-jazzy-foxglove-bridge` package inside `ai_worker` if it is missing. That
   installation lasts for the current container; after container recreation,
   the manager installs it again the next time Foxglove starts. This requires
   outbound package-repository access from inside the container.
-- The Video page shows simultaneous left-wrist, head, and right-wrist previews
-  while the page is open. Preview frames are capped at 640×480 and about 2.5
-  frames per second, and the ROS subscriptions stop when you leave the page or
-  hide its browser tab. Recording badges identify exactly which cameras are
-  being saved. Playback groups the camera files into one recording with shared
-  play/pause and seek controls; old landscape wrist clips rotate at playback.
-  Newly recorded wrist clips are saved in portrait orientation.
+- **Video** previews the left wrist, head, and right wrist at up to 640×480 and
+  about 2.5 frames per second. ROS preview subscriptions expire a few seconds
+  after the last visible live view stops polling. Recording badges identify the
+  selected cameras. **Library** groups their videos with shared playback and
+  seek controls. New wrist recordings use portrait orientation, and the player
+  rotates older landscape clips. See the [recording guide](../../shared/record/README.md).
+- **ROS Topics** shows topic types and publisher and subscriber counts. Use
+  **Inspect** to read the latest message for supported types. Use Foxglove for
+  image, lidar, and point-cloud visualization.
 - The Git checkout includes a profile-neutral operator layout at
   `custom/robot/manager/static/foxglove_robot_operator.json`. It follows the
   active `/robot_description` and `/joint_states`, so the same layout works for
@@ -101,13 +140,14 @@ browser gamepad support.
   `custom/pc/foxglove/scripts/connect_foxglove.sh <robot-ip>` in a terminal on
   the control PC. The launcher checks Node.js/npm dependencies and locally
   installs or refreshes the extension when required, then opens the robot
-  connection in Foxglove Desktop. The launcher and the manager’s Open Foxglove
-  Desktop button both use the local `foxglove://` link. The launcher supports
+  connection in Foxglove Desktop. After setup, **Open Foxglove Desktop** opens
+  the local `foxglove://` link. The launcher supports
   `~/projects/ai_worker` and `~/ai_worker`. It also installs the official Foxglove Desktop
   `.deb` on Ubuntu/Debian if it is missing; `sudo` may ask for the PC user's
   password. Other systems need a manual Desktop install. Local extensions
   require a developer seat. See
-  `custom/pc/foxglove/custom_robot_operator/README.md` for details.
+  the [Foxglove operator guide](../../pc/foxglove/custom_robot_operator/README.md)
+  for details.
   It arranges the live URDF and lidar point cloud on the left. On the right,
   the left and right wrist views sit side by side above the full-width head
   camera. The operator panel is below. Wrist camera images are rotated for
@@ -132,8 +172,8 @@ browser gamepad support.
   Git checkout, then open the imported layout. Re-import only after we update it.
 
 Camera, lidar, and topic health depend on the corresponding ROS publishers being
-active. Video recording saves camera video only; it does not record ROS data or
-robot motion.
+active. Video recording saves the selected camera feeds under the shared recording
+directory on the robot PC.
 
 ROBOTIS documents Zenoh startup before robot bringup and uses the
 `zenoh_daemon` container when Cyclo Manager is installed. This manager detects
@@ -159,9 +199,14 @@ then skips the build while the package remains current.
 ## Controls and safety
 
 Browser + Keyboard and Gamepad are separate control modes. Enable one mode at a
-time; Gamepad mode does not use LB as a deadman because LB and RB move the lift.
+time. In Gamepad mode, LB and RB select an arm, and the right stick moves the
+lift while neither arm is selected.
 Controls disarm when you leave the Controls page, the browser loses focus, or
-the connection lease expires. The browser reports which event stopped them.
+the 1.5-second robot-side control lease expires. The browser reports which event
+stopped them.
+**Stop and disable** commands zero base velocity and holds previously commanded
+joints at their latest fresh positions. The browser reports joints the bridge
+could not send a hold command for, including when feedback is stale.
 Keep the motion area clear and use the physical E-stop for emergency stopping.
 
 The current SH5 hand mapping moves its 20 joints between the open posture and

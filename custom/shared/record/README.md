@@ -1,7 +1,9 @@
 # Camera recording — PC or robot
 
-This is the single recording implementation for the PC and robot. Their former
-headless recorder copies were identical and have been consolidated here.
+This directory contains the shared camera recording tools for the PC and robot.
+In [AI Worker Console](../../robot/manager/README.md), use **Video → Record**
+to choose cameras, start a recording, and stop to save it. Use **Library** to
+play the selected views together. Console recordings are saved on the robot PC.
 
 - `record_cameras_headless.py`: records without a display.
 - `record_cameras.py`: GUI recorder for a machine with a display.
@@ -28,5 +30,5 @@ Recordings are written to `custom/shared/record/videos/` on the executing machin
 and ignored by Git. Each machine keeps its own recordings.
 
 The headless recorder rotates left and right wrist camera frames into portrait
-orientation before encoding them. The custom manager keeps all selected camera
-files under one recording name so its playback page can show the feeds together.
+orientation before encoding them. The console groups the camera files by
+recording name for synchronized playback.

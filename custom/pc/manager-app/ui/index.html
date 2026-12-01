@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>AI Worker Console</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">
+      <img src="/icon.svg" width="32" height="32" alt="">
+      <span>AI Worker Console</span>
+    </div>
+    <div class="service-controls">
+      <span id="toolbar-status" class="status" data-phase="checking">Checking connection</span>
+      <button type="button" class="quiet" id="service-menu" data-action="menu" aria-haspopup="menu">Service <span aria-hidden="true">▾</span></button>
+      <button type="button" data-action="exit-preview" id="exit-preview" hidden>Exit preview</button>
+    </div>
+  </header>
+  <main>
+    <section id="overview" class="panel" aria-labelledby="overview-title">
+      <div class="endpoint">
+        <h1 id="overview-title">Robot connection</h1>
+        <p class="address" id="overview-address"></p>
+      </div>
+      <div class="connection" role="status">
+        <strong class="status" data-phase="checking" id="overview-status">Checking connection</strong>
+        <p class="message" id="overview-detail"></p>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" data-action="start" hidden>Start console</button>
+        <button type="button" data-action="preview">Open offline preview</button>
+        <button type="button" data-action="refresh">Refresh status</button>
+        <button type="button" class="quiet" data-action="settings">Connection settings</button>
+      </div>
+    </section>
+    <section id="preview-status" class="panel" aria-labelledby="preview-title" hidden>
+      <h1 id="preview-title">Offline preview</h1>
+      <p class="message" id="preview-message" role="status"></p>
+      <div class="actions" id="preview-retry" hidden><button type="button" data-action="preview">Try again</button></div>
+    </section>
+    <section id="connection-settings" class="panel" aria-labelledby="settings-title" hidden>
+      <h1 id="settings-title">Connection settings</h1>
+      <form id="settings-form">
+        <label for="ssh-host">Robot PC SSH destination</label>
+        <input id="ssh-host" name="sshHost" maxlength="120" spellcheck="false" autocapitalize="off" placeholder="ai_worker" required>
+        <p class="field-hint">Use your existing SSH alias or a destination such as user@robot-pc.</p>
+        <label for="manager-url">Dashboard address</label>
+        <input type="url" id="manager-url" name="url" maxlength="256" spellcheck="false" placeholder="https://192.168.6.2:8443" required>
+        <p class="field-hint">Use the HTTPS address you would open in a browser.</p>
+        <p class="error" id="settings-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="submit" class="primary">Save and connect</button>
+          <button type="button" data-action="back">Cancel</button>
+        </div>
+      </form>
+    </section>
+    <section id="service-logs" class="panel logs" aria-labelledby="logs-title" hidden>
+      <div class="logs-heading">
+        <h1 id="logs-title">Service logs</h1>
+        <div class="actions">
+          <button type="button" data-action="logs">Refresh logs</button>
+          <button type="button" class="quiet" data-action="back">Back</button>
+        </div>
+      </div>
+      <p class="error" id="logs-error" role="alert" hidden></p>
+      <pre id="logs-content" tabindex="0" aria-label="Console service output"></pre>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

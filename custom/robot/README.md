@@ -3,18 +3,22 @@
 The active onboard customization is grouped by purpose:
 
 - `bringup/ffw_custom_robot/`: independent mixed-gripper robot package.
-- `manager/`: lightweight browser manager for bringup, status, controls, video,
-  Foxglove, and ROS topic inspection.
-- `scripts/`: robot-side bringup and manager launchers.
+- `manager/`: AI Worker Console service and dashboard for bringup, health,
+  manual controls, remote operation, video, and ROS topic inspection.
+- `scripts/`: robot-side bringup and console launchers.
 
-Run the web manager on the Robot PC host (outside the Docker container):
+Install the console's user service on the Robot PC host as the account that
+uses Docker and accepts your SSH connection.
 
 ```bash
-custom/robot/scripts/run_custom_manager.sh
+custom/robot/manager/install_service.sh
 ```
 
-See the [manager guide](manager/README.md) for its browser URL, access token,
-supported functions, and behavior alongside the official Cyclo Manager.
+Start it from [AI Worker Console for Ubuntu](../pc/manager-app/README.md) or run
+`systemctl --user start ai-worker-robot-manager.service` on the robot. A browser
+can open the robot's HTTPS address from the robot network. See the
+[console guide](manager/README.md) for the manual launcher, profile and health
+views, and operation alongside Cyclo Manager.
 
 After entering the `ai_worker` container, build and launch with one command:
 

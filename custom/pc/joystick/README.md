@@ -4,6 +4,11 @@ The [Ally SG2 Controller](allyx-sg2-controller/README.md) is the Foxglove panel
 originally developed on the ROG Xbox Ally X. It uses the gamepad interface;
 there is no separate UMPC code tree.
 
+For AI Worker Console, use its built-in **Controls → Gamepad** mode or the
+[Custom Robot Operator panel](../foxglove/custom_robot_operator/README.md)
+launched from **Remote Ops**. The installation below is for the Ally SG2
+Controller panel that connects to Cyclo Manager.
+
 From the repository root on the PC running Foxglove Desktop:
 
 ```bash

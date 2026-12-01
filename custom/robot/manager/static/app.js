@@ -2,15 +2,20 @@
 
 const state = {
   status: null,
+  statusAvailable: false,
   activeSource: null,
   selectedTopic: null,
+  topicSelecting: false,
+  topicRequest: null,
   topicTimer: null,
-  statusTimer: null,
-  dashboardTimer: null,
+  statusRequest: null,
+  dashboardRequest: null,
   logTimer: null,
   heartbeatTimer: null,
   heartbeatGeneration: null,
   controlGeneration: 0,
+  controlStarting: false,
+  controlStopping: false,
   controlStatusMessage: "",
   gamepadTimer: null,
   jogTimer: null,
@@ -38,22 +43,30 @@ const state = {
   robotModelLastAttempt: 0,
   robotModelEpoch: 0,
   robotModelFollowerWasRunning: false,
-  logRole: null,
+  logLoaded: false,
+  logProcess: null,
   logSnapshot: [],
   logDisplayLines: [],
-  logRefreshInFlight: false,
+  logRequest: null,
   jointPresets: [],
+  desktopJointGroups: new Map(),
   cameraPreviewTimer: null,
-  cameraPreviewInFlight: false,
+  cameraPreviewRequest: null,
   cameraPreviewCursor: { left: 0, head: 0, right: 0 },
   cameraPreviewActive: false,
+  liveCameraChoice: null,
   foxgloveStarting: false,
   playbackVideos: [],
   playbackSyncing: false,
+  playbackCameraChoice: null,
 };
 
 const VIDEO_CAMERA_ORDER = ["left", "head", "right"];
 const VIDEO_CAMERA_LABELS = { left: "Left wrist", head: "Head", right: "Right wrist" };
+const PAGE_TITLES = { dashboard: "Home", system: "Bringup", control: "Controls", foxglove: "Remote Operations", recordings: "Video", topics: "ROS Topics" };
+const displayLayout = window.managerLayout;
+const offlinePreview = window.location.protocol === "ai-worker-preview:";
+const wideCameraView = window.matchMedia("(min-width: 660px) and (orientation: landscape), (min-width: 860px)");
 
 const $ = (id) => document.getElementById(id);
 const number = (value, digits = 3) => Number.isFinite(value) ? Number(value).toFixed(digits) : "—";
@@ -67,6 +80,8 @@ async function api(path, options = {}) {
     headers,
     credentials: "same-origin",
     cache: "no-store",
+    signal: options.signal,
+    keepalive: options.keepalive,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   let data = {};
@@ -85,13 +100,15 @@ function toast(message, isError = false) {
 }
 
 function showApp() {
-  state.statusTimer = setInterval(() => refreshStatus().catch((error) => toast(error.message, true)), 2500);
-  state.dashboardTimer = setInterval(() => refreshDashboard().catch((error) => console.warn(error)), 30000);
+  setInterval(() => {
+    if (!document.hidden) refreshStatus().catch(() => {});
+  }, 2500);
+  setInterval(() => {
+    if (!document.hidden && isPage("dashboard")) refreshDashboard().catch(() => {});
+  }, 30000);
   state.heartbeatTimer = setInterval(sendHeartbeat, 250);
   state.gamepadTimer = setInterval(pollGamepad, 40);
-  refreshStatus().catch((error) => toast(error.message, true));
-  refreshDashboard().catch((error) => toast(error.message, true));
-  refreshVideos().catch(() => {});
+  refreshStatus().catch(() => {});
   refreshJointPresets().catch((error) => toast(error.message, true));
 }
 
@@ -114,49 +131,76 @@ function profileLabel(profile) {
   return ({ sg2: "SG2", sh5: "SH5", sg2l_sh5r: "SG2 left · SH5 right" })[profile] || "No follower selected";
 }
 
-function setProcessDisplay(prefix, process, falseLabel = "Stopped") {
-  const running = Boolean(process && process.running);
-  setDot(prefix + "-dot", running);
-  const label = $(prefix + "-status");
-  if (label) label.textContent = running ? "Running" : falseLabel;
+function setProcessDisplay(id, process, unknown) {
+  const running = unknown ? null : Boolean(process?.running);
+  const label = unknown ? "Status unavailable" : running ? "Running" : "Stopped";
+  setPill(id, label, unknown ? "warn" : running ? "good" : "neutral");
   return running;
 }
 
-async function refreshStatus() {
+function refreshStatus(afterAction = false) {
+  if (state.statusRequest) {
+    return afterAction
+      ? state.statusRequest.catch(() => {}).then(() => refreshStatus())
+      : state.statusRequest;
+  }
+  state.statusRequest = readStatus().catch((error) => {
+    state.statusAvailable = false;
+    showConnection(false, "Status unavailable", error.message);
+    if (state.activeSource || state.controlStarting) {
+      stopControl(state.activeSource, "Controls disabled because robot status is unavailable.");
+    } else {
+      updateControlUI(null);
+    }
+    throw error;
+  }).finally(() => { state.statusRequest = null; });
+  return state.statusRequest;
+}
+
+async function readStatus() {
   const value = await api("/api/status");
   state.status = value;
-  showConnection(true, "Manager online");
+  state.statusAvailable = true;
+  showConnection(true, "Console connected");
   const ros = value.ros;
   const processes = ros ? ros.processes || {} : {};
   const zenohRunning = Boolean(value.zenoh && value.zenoh.running);
   const workerRunning = Boolean(value.ai_worker && value.ai_worker.running);
-  const followerRunning = setProcessDisplay("follower", processes.follower, "Stopped");
-  const leaderRunning = setProcessDisplay("leader", processes.leader, "Stopped");
-  const followerStopped = state.robotModelFollowerWasRunning && !followerRunning;
-  if (state.robotModelFollowerWasRunning !== followerRunning) {
+  const processesUnknown = workerRunning && !ros;
+  const followerRunning = setProcessDisplay("bringup-pill", processes.follower, processesUnknown);
+  const leaderRunning = setProcessDisplay("leader-pill", processes.leader, processesUnknown);
+  const followerStopped = state.robotModelFollowerWasRunning && followerRunning === false;
+  if (followerRunning !== null && state.robotModelFollowerWasRunning !== followerRunning) {
     state.robotModelEpoch += 1;
     state.robotModelFollowerWasRunning = followerRunning;
   }
-  if (!followerRunning && window.robotViewer && (state.robotModelLoaded || followerStopped)) {
+  if (followerRunning === false && window.robotViewer && (state.robotModelLoaded || followerStopped)) {
     state.robotModelLoaded = false;
     window.robotViewer.clear();
-    setRobotModelMessage("Start follower bringup to load the active URDF and mesh files.");
+    setRobotModelMessage("Start the follower to load the live 3D model.");
   }
 
-  setDot("zenoh-dot", zenohRunning);
-  $("zenoh-status").textContent = zenohRunning ? "Running" : (value.zenoh && value.zenoh.exists ? "Stopped" : "Not found");
-  $("zenoh-detail").textContent = value.zenoh && value.zenoh.name ? value.zenoh.name : "ROS 2 network";
+  setPill("zenoh-pill", zenohRunning ? "Running" : (value.zenoh?.exists ? "Stopped" : "Not found"), zenohRunning ? "good" : "neutral");
   setDot("worker-dot", workerRunning);
   $("worker-status").textContent = workerRunning ? "Running" : (value.ai_worker && value.ai_worker.exists ? "Stopped" : "Not found");
-  $("worker-detail").textContent = "Docker container";
-  const followerSource = processes.follower && processes.follower.managed_by === "s6" ? "Official service" : "Custom manager";
-  const leaderSource = processes.leader && processes.leader.managed_by === "s6" ? "Official service" : "Custom manager";
-  $("follower-detail").textContent = followerRunning ? (profileLabel(processes.follower.profile) + " · " + followerSource) : "No active profile";
-  $("leader-detail").textContent = leaderRunning ? leaderSource : "Leader service";
-  $("active-profile").textContent = followerRunning ? profileLabel(processes.follower.profile) : "No follower selected";
-  $("active-profile").className = "pill " + (followerRunning ? "good" : "neutral");
-  setPill("bringup-pill", followerRunning ? "Running" : "Stopped", followerRunning ? "good" : "neutral");
-  setPill("leader-pill", leaderRunning ? "Running" : "Stopped", leaderRunning ? "good" : "neutral");
+  const followerSource = processes.follower?.managed_by === "s6" ? "Official service" : "Console service";
+  const leaderSource = processes.leader?.managed_by === "s6" ? "Official service" : "Console service";
+  $("follower-detail").textContent = followerRunning ? `${profileLabel(processes.follower.profile)} · ${followerSource}` : "";
+  $("follower-detail").hidden = !followerRunning;
+  $("leader-detail").textContent = leaderRunning ? leaderSource : "";
+  $("leader-detail").hidden = !leaderRunning;
+  setPill("active-profile", followerRunning ? profileLabel(processes.follower.profile) : processesUnknown ? "Follower status unavailable" : "Follower stopped",
+    followerRunning ? "good" : processesUnknown ? "warn" : "neutral");
+  setActionDisabled("start-robot", followerRunning !== false || leaderRunning !== false);
+  setActionDisabled("stop-robot", followerRunning === false && leaderRunning === false);
+  $("stop-robot").textContent = leaderRunning ? "Stop follower and LG2" : "Stop follower";
+  setActionDisabled("start-leader", !followerRunning || leaderRunning !== false || Boolean(ros?.control_owner));
+  setActionDisabled("stop-leader", leaderRunning === false);
+  setActionDisabled("start-zenoh", zenohRunning);
+  setActionDisabled("stop-zenoh", !zenohRunning || followerRunning !== false || leaderRunning !== false);
+  if (!followerRunning && (state.activeSource || state.controlStarting)) {
+    stopControl(state.activeSource, "Controls disabled because follower status is unavailable or the follower stopped.");
+  }
 
   const rosConnected = Boolean(ros && ros.ros_connected);
   const fresh = Boolean(ros && ros.joint_feedback && ros.joint_feedback.available);
@@ -199,17 +243,14 @@ async function refreshStatus() {
   })));
   renderBatteries(ros && ros.batteries ? ros.batteries : {});
   renderDashboardRobot(ros, followerRunning);
-  updateControlUI(ros);
   updateGripperLabels();
   renderJointControls(ros && ros.joints ? ros.joints : []);
   renderJointPresets();
   updateFoxglove(ros && ros.processes ? ros.processes.foxglove : null);
   updateRecordingStatus(ros && ros.processes ? ros.processes.video_record : null);
   if (window.robotViewer && ros && Array.isArray(ros.joints)) window.robotViewer.setJoints(ros.joints);
-  if ($("page-system").classList.contains("active-page") && !state.logLoaded) {
-    await refreshLogs().catch(() => {});
-  }
-  if ($("page-system").classList.contains("active-page") && !state.robotModelLoaded) {
+  if (isVisibleView("system", "system", "logs") && !state.logLoaded) refreshLogs();
+  if (isVisibleView("system", "system", "model") && !processesUnknown && !state.robotModelLoaded) {
     loadRobotModel().catch((error) => setRobotModelMessage(error.message, true));
   }
 }
@@ -233,7 +274,17 @@ function appendTableMessage(body, columns, message) {
   body.replaceChildren(row);
 }
 
-async function refreshDashboard() {
+function refreshDashboard() {
+  if (!state.dashboardRequest) {
+    state.dashboardRequest = readDashboard().catch((error) => {
+      $("dashboard-host-subtitle").textContent = "Host information unavailable. " + error.message;
+      throw error;
+    }).finally(() => { state.dashboardRequest = null; });
+  }
+  return state.dashboardRequest;
+}
+
+async function readDashboard() {
   const data = await api("/api/dashboard");
   const host = data.host || {};
   const internet = data.internet || {};
@@ -336,30 +387,17 @@ async function refreshDashboard() {
       versionRows.append(row);
     });
   }
-  if (state.status && state.status.ros) renderDashboardRobot(state.status.ros);
 }
 
-function renderDashboardRobot(ros, followerRunning = undefined) {
-  const follower = ros && ros.processes ? ros.processes.follower : null;
-  const running = followerRunning === undefined ? Boolean(follower && follower.running) : followerRunning;
-  const profile = running && follower && follower.profile
-    ? profileLabel(follower.profile)
-    : profileLabel($("profile-select").value);
-  $("dashboard-robot-profile").textContent = profile;
-  setPill("dashboard-robot-pill", running ? "Bringup active" : "Bringup stopped", running ? "good" : "neutral");
-  const leader = ros && ros.processes ? ros.processes.leader : null;
-  $("dashboard-leader-status").textContent = leader ? ("LG2 · " + (leader.running ? "running" : "stopped")) : "LG2 · status unavailable";
-  const connected = Boolean(ros && ros.ros_connected);
-  const fresh = Boolean(ros && ros.joint_feedback && ros.joint_feedback.available);
-  $("dashboard-ros-status").textContent = connected ? (fresh ? "Healthy · joint feedback live" : "Connected · waiting for joints") : "Waiting for ROS 2";
-  const cameras = ros && Array.isArray(ros.camera_health) ? ros.camera_health : [];
-  const lidars = ros && Array.isArray(ros.lidar_health) ? ros.lidar_health : [];
-  const cameraCount = cameras.filter((item) => item.healthy).length;
-  const lidarCount = lidars.filter((item) => item.healthy).length;
-  $("dashboard-sensors").textContent = cameras.length || lidars.length
-    ? "Cameras " + cameraCount + "/" + cameras.length + " · lidar " + lidarCount + "/" + lidars.length + " healthy"
-    : "Waiting for ROS topics";
-  renderBatteries(ros && ros.batteries ? ros.batteries : {}, "dashboard-battery-health");
+function renderDashboardRobot(ros, followerRunning) {
+  const follower = ros?.processes?.follower;
+  $("dashboard-robot-profile").textContent = followerRunning && follower?.profile ? profileLabel(follower.profile) : "—";
+  setPill("dashboard-robot-pill", followerRunning ? "Follower running" : followerRunning === null ? "Status unavailable" : "Follower stopped",
+    followerRunning ? "good" : followerRunning === null ? "warn" : "neutral");
+  $("dashboard-leader-status").textContent = followerRunning === null ? "Status unavailable" : ros?.processes?.leader?.running ? "Running" : "Stopped";
+  $("dashboard-ros-status").textContent = ros?.ros_connected
+    ? (ros.joint_feedback?.available ? "Live" : "Waiting for joints")
+    : "Waiting for ROS 2";
 }
 
 function setRobotModelMessage(message, error = false, showRetry = error) {
@@ -369,6 +407,8 @@ function setRobotModelMessage(message, error = false, showRetry = error) {
   $("robot-viewer-message-text").textContent = message;
   $("robot-model-retry").classList.toggle("hidden", !showRetry);
   $("robot-viewer-message").classList.remove("hidden");
+  $("robot-zoom-out").disabled = true;
+  $("robot-zoom-in").disabled = true;
 }
 
 async function loadRobotModel(force = false) {
@@ -378,7 +418,7 @@ async function loadRobotModel(force = false) {
   if (!follower || !follower.running) {
     window.robotViewer.clear();
     state.robotModelLoaded = false;
-    setRobotModelMessage("Start follower bringup to load the active URDF and mesh files.");
+    setRobotModelMessage("Start the follower to load the live 3D model.");
     return;
   }
   const requestEpoch = state.robotModelEpoch;
@@ -405,6 +445,8 @@ async function loadRobotModel(force = false) {
     $("robot-viewer-status").className = "pill good";
     $("robot-model-retry").classList.add("hidden");
     $("robot-viewer-message").classList.add("hidden");
+    $("robot-zoom-out").disabled = false;
+    $("robot-zoom-in").disabled = false;
     window.robotViewer.resize();
     const ros = currentRos();
     if (ros && Array.isArray(ros.joints)) window.robotViewer.setJoints(ros.joints);
@@ -415,8 +457,8 @@ async function loadRobotModel(force = false) {
   }
 }
 
-function renderBatteries(batteries, hostId = "battery-health") {
-  const host = $(hostId);
+function renderBatteries(batteries) {
+  const host = $("battery-health");
   host.replaceChildren();
   const entries = Object.entries(batteries || {});
   if (!entries.length) {
@@ -435,11 +477,9 @@ function renderBatteries(batteries, hostId = "battery-health") {
     const reading = document.createElement("strong");
     const percentage = value && value.percentage;
     const present = Boolean(value && value.present);
-    const chargeStatus = value && value.charge_status;
     const parts = [];
     if (percentage === null || percentage === undefined) parts.push(present ? "Waiting for data" : "No topic");
     else parts.push(Math.round(percentage * 100) + "%");
-    if (present && chargeStatus && chargeStatus.toLowerCase() !== "unknown") parts.push(chargeStatus);
     if (percentage !== null && percentage !== undefined && value && !value.fresh) parts.push("stale");
     reading.textContent = parts.join(" · ");
     row.append(label, reading);
@@ -482,7 +522,7 @@ function renderTopicHealth(hostId, items) {
 }
 
 function currentRos() {
-  return state.status && state.status.ros ? state.status.ros : null;
+  return state.statusAvailable ? state.status.ros : null;
 }
 
 function controlJoints() {
@@ -588,13 +628,17 @@ function renderJointControlRows(joints) {
       return;
     }
 
+    let mobileGroup = [...openGroups].find(([, open]) => open)?.[0];
+    if (!openGroups.size || (mobileGroup && !sorted.some((joint) => groupForJoint(joint.name) === mobileGroup))) {
+      mobileGroup = groupForJoint(sorted[0].name);
+    }
     ["arm_l", "arm_r", "head", "lift"].forEach((groupName) => {
       const members = sorted.filter((joint) => groupForJoint(joint.name) === groupName);
       if (!members.length) return;
       const group = document.createElement("details");
       group.className = "joint-control-group";
       group.dataset.group = groupName;
-      group.open = openGroups.has(groupName) ? openGroups.get(groupName) : true;
+      group.open = displayLayout.isMobile() ? groupName === mobileGroup : (openGroups.get(groupName) ?? true);
       const summary = document.createElement("summary");
       const title = document.createElement("strong");
       title.textContent = groupLabels[groupName] || groupName;
@@ -638,6 +682,7 @@ function renderJointControlRows(joints) {
 
         const numeric = document.createElement("input");
         numeric.type = "number";
+        numeric.inputMode = "decimal";
         numeric.className = "joint-target-number";
         numeric.dataset.joint = joint.name;
         numeric.dataset.unit = joint.unit;
@@ -697,6 +742,17 @@ function renderJointControlRows(joints) {
   });
 }
 
+function syncJointGroupLayout() {
+  const groups = Array.from($("joint-controls-list").querySelectorAll(".joint-control-group"));
+  if (displayLayout.isMobile()) {
+    state.desktopJointGroups = new Map(groups.map((group) => [group.dataset.group, group.open]));
+    const openGroup = groups.find((group) => group.open);
+    groups.forEach((group) => { group.open = group === openGroup; });
+  } else {
+    groups.forEach((group) => { group.open = state.desktopJointGroups.get(group.dataset.group) ?? true; });
+  }
+}
+
 function updateGripperLabels() {
   const profile = $("profile-select").value || (currentRos() && currentRos().follower_profile);
   const leftLabel = profile === "sh5" ? "Left · SH5 hand" : "Left · 2F gripper";
@@ -710,7 +766,9 @@ function updateGripperLabels() {
 function updateControlUI(ros) {
   const owner = ros ? ros.control_owner : null;
   const sourceLabel = (source) => source === "browser" ? "Browser + Keyboard" : source === "gamepad" ? "Gamepad" : source;
-  if (!state.activeSource && owner) {
+  if (state.controlStopping) {
+    setPill("control-owner-pill", "Stopping", "warn");
+  } else if (!state.activeSource && owner) {
     setPill("control-owner-pill", "Active: " + sourceLabel(owner), "warn");
   } else if (state.activeSource) {
     setPill("control-owner-pill", "Enabled: " + sourceLabel(state.activeSource), "good");
@@ -728,44 +786,45 @@ function updateControlUI(ros) {
   const ownsControl = state.activeSource === source;
   const followerRunning = Boolean(ros && ros.processes && ros.processes.follower && ros.processes.follower.running);
   const jointFeedbackReady = Boolean(ros && ros.joint_feedback && ros.joint_feedback.available);
-  $("enable-control").disabled = ownsControl || Boolean(state.activeSource && !ownsControl) ||
+  $("enable-control").disabled = state.controlStarting || state.controlStopping || Boolean(state.activeSource || owner) ||
     !followerRunning || !jointFeedbackReady || Boolean(ros && ros.processes && ros.processes.leader && ros.processes.leader.running);
-  $("enable-control").textContent = ownsControl ? "Mode enabled" : "Enable selected mode";
-  $("disable-control").disabled = !state.activeSource;
+  $("enable-control").textContent = state.controlStarting ? "Enabling…" : ownsControl ? "Controls enabled" : "Enable controls";
+  $("disable-control").disabled = state.controlStopping || !(state.activeSource || state.controlStarting);
   const browserEnabled = state.activeSource === "browser";
   $("joint-controls-list").querySelectorAll(".joint-target-slider, .joint-target-number, .joint-set-button, .joint-jog-button").forEach((control) => { control.disabled = !browserEnabled; });
   $("gripper-left").disabled = !browserEnabled;
   $("gripper-right").disabled = !browserEnabled;
   const hasJointFeedback = Boolean(ros && ros.joint_feedback && ros.joint_feedback.available);
   const hasAvailableJoints = Boolean(ros && Array.isArray(ros.joints) && ros.joints.some((joint) => joint.available));
-  $("save-joint-preset").disabled = !hasJointFeedback || !hasAvailableJoints;
+  setActionDisabled("save-joint-preset", !hasJointFeedback || !hasAvailableJoints);
   const presetSelected = Boolean($("joint-preset-select").value);
-  $("load-joint-preset").disabled = !browserEnabled || !presetSelected;
-  $("delete-joint-preset").disabled = !presetSelected;
+  setActionDisabled("load-joint-preset", !browserEnabled || !presetSelected);
+  setActionDisabled("delete-joint-preset", !presetSelected);
   const leaderRunning = Boolean(ros && ros.processes && ros.processes.leader && ros.processes.leader.running);
   const moveit = ros && ros.processes ? ros.processes.moveit : null;
   const moveitRunning = Boolean(moveit && moveit.running);
   const cartesianReady = Boolean(ros && ros.cartesian_ready);
   setPill("moveit-pill", cartesianReady ? "IK ready" : (moveitRunning ? "Starting" : "Stopped"), cartesianReady ? "good" : (moveitRunning ? "warn" : "neutral"));
-  $("start-moveit").disabled = moveitRunning || !(ros && ros.processes && ros.processes.follower && ros.processes.follower.running) || leaderRunning;
-  $("stop-moveit").disabled = !moveitRunning || (moveit && moveit.managed_by === "external");
+  setActionDisabled("start-moveit", moveitRunning || !followerRunning || leaderRunning);
+  setActionDisabled("stop-moveit", !moveitRunning || moveit.managed_by === "external");
   $("moveit-detail").textContent = moveitRunning
     ? (ros && ros.cartesian_status ? ros.cartesian_status : "MoveIt is starting.")
     : "Start MoveIt after follower bringup to enable end-effector control.";
-  $("control-message").textContent = leaderRunning
+  const message = leaderRunning
     ? "Stop the LG2 leader before enabling manual controls."
     : (state.activeSource === "browser"
       ? "Browser joint and gripper controls plus keyboard base motion are enabled. Controls stop if you leave this page, the browser loses focus, or the connection drops."
       : (state.activeSource === "gamepad"
         ? "Gamepad enabled: left stick drives linear XY, right stick turns and moves the lift, and the D-pad moves the head. LB/RB select an arm; LT/RT control grippers after you release the arm bumper."
-        : (state.controlStatusMessage || (followerRunning && jointFeedbackReady
+        : (state.controlStatusMessage || (owner ? sourceLabel(owner) + " already holds motion control." : followerRunning && jointFeedbackReady
           ? "Enable Browser + Keyboard for browser joints and keyboard base control, or Gamepad for controller control."
           : "Start the follower and wait for fresh joint feedback before enabling motion controls."))));
+  if ($("control-message").textContent !== message) $("control-message").textContent = message;
 }
 
 async function selectControlMode(source) {
-  if (!new Set(["browser", "gamepad"]).has(source)) return;
-  if (state.activeSource && state.activeSource !== source) await stopControl();
+  if ($("control-source").value === source) return;
+  if (state.activeSource || state.controlStarting) await stopControl();
   $("control-source").value = source;
   state.controlStatusMessage = "";
   updateControlUI(currentRos());
@@ -776,7 +835,8 @@ function updateFoxglove(process) {
   const external = Boolean(process && process.managed_by === "external");
   setPill("foxglove-pill", state.foxgloveStarting ? "Checking / installing" : (external ? "Running elsewhere" : (running ? "Running" : "Stopped")), state.foxgloveStarting ? "warn" : (running ? "good" : "neutral"));
   $("start-foxglove").disabled = running || state.foxgloveStarting;
-  $("stop-foxglove").disabled = !running || external;
+  setActionDisabled("stop-foxglove", !running || external);
+  if (offlinePreview) return;
   const socketUrl = "ws://" + window.location.hostname + ":8765";
   $("foxglove-url").textContent = socketUrl;
   const deepLink = new URL("foxglove://open");
@@ -793,8 +853,9 @@ function updateRecordingStatus(process) {
   const running = Boolean(process && process.running);
   const selected = new Set(running && Array.isArray(process.cameras) ? process.cameras : []);
   setPill("recording-pill", running ? "Recording" : "Ready", running ? "bad" : "neutral");
-  $("start-recording").disabled = running;
-  $("stop-recording").disabled = !running;
+  $("mobile-recording-indicator").classList.toggle("hidden", !running);
+  setActionDisabled("start-recording", running);
+  setActionDisabled("stop-recording", !running);
   VIDEO_CAMERA_ORDER.forEach((camera) => {
     const tile = document.querySelector('.video-camera-tile[data-camera="' + camera + '"]');
     const indicator = $("camera-" + camera + "-rec");
@@ -804,21 +865,41 @@ function updateRecordingStatus(process) {
   });
 }
 
-function showConnection(online, message) {
+function showConnection(online, message, error = "") {
   setDot("connection-dot", online);
-  $("connection-label").textContent = message;
+  if (online && offlinePreview) message = "Simulated data";
+  if ($("connection-label").textContent !== message) $("connection-label").textContent = message;
+  const statusError = $("status-error");
+  statusError.textContent = error ? (state.status ? "Showing the last available robot status. " : "") + error : "";
+  statusError.classList.toggle("hidden", !error);
+}
+
+function resetLogs() {
+  state.logRequest?.abort();
+  state.logRequest = null;
+  state.logLoaded = false;
+  state.logProcess = null;
+  state.logSnapshot = [];
+  state.logDisplayLines = [];
+  $("log-output").textContent = "Loading process output…";
+  $("log-error").classList.add("hidden");
+  setPill("log-state-pill", "Loading", "neutral");
 }
 
 async function refreshLogs() {
-  if (state.logRefreshInFlight) return;
+  if (state.logRequest || !isVisibleView("system", "system", "logs")) return;
   const role = $("log-role").value;
-  state.logRefreshInFlight = true;
+  const request = new AbortController();
+  state.logRequest = request;
   try {
-    const result = await api("/api/logs?role=" + encodeURIComponent(role));
+    const result = await api("/api/logs?role=" + encodeURIComponent(role), { signal: request.signal });
+    if (request.signal.aborted) return;
     const lines = Array.isArray(result.lines) ? result.lines : [];
     const command = Array.isArray(result.command) && result.command.length ? "$ " + formatCommand(result.command) : "";
-    if (!state.logLoaded || state.logRole !== role) {
-      state.logRole = role;
+    const process = result.started_at ?? result.managed_by ?? command;
+    const newProcess = !state.logLoaded || state.logProcess !== process;
+    if (newProcess) {
+      state.logProcess = process;
       state.logSnapshot = lines.slice();
       state.logDisplayLines = [];
       if (command) state.logDisplayLines.push(command, "");
@@ -832,13 +913,25 @@ async function refreshLogs() {
     }
     if (state.logDisplayLines.length > 5000) state.logDisplayLines = state.logDisplayLines.slice(-5000);
     const output = $("log-output");
-    output.textContent = state.logDisplayLines.length
+    const follow = $("log-follow").checked && (newProcess || output.scrollHeight - output.clientHeight - output.scrollTop < 12);
+    const scrollTop = output.scrollTop;
+    const text = state.logDisplayLines.length
       ? state.logDisplayLines.join("\n")
       : (result.running ? "Waiting for process output…" : "No process output captured.");
-    output.scrollTop = output.scrollHeight;
+    if (output.textContent !== text) {
+      output.textContent = text;
+      output.scrollTop = follow ? output.scrollHeight : scrollTop;
+    }
+    $("log-error").classList.add("hidden");
     setPill("log-state-pill", result.running ? "Running" : (lines.length ? "Stopped" : "No process"), result.running ? "good" : (lines.length ? "neutral" : "warn"));
+  } catch (error) {
+    if (request.signal.aborted) return;
+    $("log-error").textContent = error.message;
+    $("log-error").classList.remove("hidden");
+    setPill("log-state-pill", "Unavailable", "warn");
+    if (!state.logLoaded) $("log-output").textContent = "Process output unavailable.";
   } finally {
-    state.logRefreshInFlight = false;
+    if (state.logRequest === request) state.logRequest = null;
   }
 }
 
@@ -862,18 +955,34 @@ function commonLogOverlap(previous, current) {
   return 0;
 }
 
-function startLogPolling() {
-  clearInterval(state.logTimer);
-  state.logTimer = null;
-  if (!$("page-system").classList.contains("active-page")) return;
-  state.logTimer = setInterval(() => {
-    if (!state.status || !state.status.ai_worker || !state.status.ai_worker.running) return;
-    refreshLogs().catch((error) => console.warn(error));
-  }, 700);
+function syncSystemViews() {
+  if (isVisibleView("system", "system", "logs")) {
+    if (!state.logTimer) {
+      refreshLogs();
+      state.logTimer = setInterval(() => {
+        if (state.status?.ai_worker?.running) refreshLogs();
+      }, 700);
+    }
+  } else {
+    clearInterval(state.logTimer);
+    state.logTimer = null;
+    state.logRequest?.abort();
+    state.logRequest = null;
+  }
+  if (isVisibleView("system", "system", "model")) {
+    window.robotViewer?.resize();
+    loadRobotModel().catch((error) => setRobotModelMessage(error.message, true));
+  }
 }
 
 async function post(path, body = {}) {
-  const result = await api(path, { method: "POST", body });
+  const stopping = path === "/api/control/stop";
+  const result = await api(path, {
+    method: "POST",
+    body,
+    keepalive: stopping,
+    signal: stopping ? AbortSignal.timeout?.(6500) : undefined,
+  });
   return result.result;
 }
 
@@ -892,25 +1001,17 @@ function renderJointPresets() {
   const previous = select.value;
   const profile = currentFollowerProfile();
   const available = state.jointPresets.filter((preset) => preset.profile === profile);
-  select.replaceChildren();
-  if (!available.length) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "No saved poses for " + profileLabel(profile);
-    select.append(option);
-  } else {
-    available.forEach((preset) => {
-      const option = document.createElement("option");
-      option.value = preset.name;
-      option.textContent = preset.name;
-      select.append(option);
-    });
-    if (available.some((preset) => preset.name === previous)) select.value = previous;
+  const names = available.map((preset) => preset.name);
+  const options = names.length ? names.map((name) => [name, name]) : [["No saved poses for " + profileLabel(profile), ""]];
+  if (select.options.length !== options.length ||
+      options.some(([label, value], index) => select.options[index].textContent !== label || select.options[index].value !== value)) {
+    select.replaceChildren(...options.map(([label, value]) => new Option(label, value)));
+    if (names.includes(previous)) select.value = previous;
   }
   $("joint-preset-status").textContent = available.length
     ? available.length + " saved pose" + (available.length === 1 ? "" : "s") + " for " + profileLabel(profile) + ". Stored on this manager."
     : "No saved poses for " + profileLabel(profile) + ". Saved poses are stored on this manager.";
-  if ($("control-source")) updateControlUI(currentRos());
+  updateControlUI(currentRos());
 }
 
 async function saveJointPreset() {
@@ -995,6 +1096,7 @@ async function setJointTarget(jointName, displayValue) {
 }
 
 async function startControl() {
+  if (state.controlStarting || state.controlStopping || state.activeSource || !isPage("control") || document.hidden || !document.hasFocus()) return;
   const source = $("control-source").value;
   if (source === "gamepad") {
     const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
@@ -1002,26 +1104,29 @@ async function startControl() {
       throw new Error("Connect a gamepad before enabling gamepad controls.");
     }
   }
-  const result = await post("/api/control/enable", { source });
-  state.controlGeneration += 1;
-  state.activeSource = result.source;
+  const generation = ++state.controlGeneration;
+  state.controlStarting = true;
   state.controlStatusMessage = "";
-  state.cartesianArm = null;
-  state.cartesianSyncing = false;
-  state.cartesianSyncFailedArm = null;
-  state.cartesianCommandInFlight = false;
-  state.lastGamepadGrip = { left: null, right: null };
-  $("gamepad-joint-status").textContent = "Lift uses the right stick vertically. Hold the D-pad to move the head.";
-  $("control-message").textContent = source === "gamepad"
-    ? "Gamepad enabled. Sticks and the D-pad are active. Hold LB/RB to select an arm; release them before using LT/RT for grippers."
-    : "Browser joint and gripper controls plus keyboard base motion are enabled together.";
   updateControlUI(currentRos());
-  toast("Enabled " + (source === "browser" ? "Browser + Keyboard" : "Gamepad") + " controls.");
+  try {
+    const result = await post("/api/control/enable", { source });
+    if (generation !== state.controlGeneration || document.hidden || !document.hasFocus()) {
+      await post("/api/control/stop", { source: result.source });
+      return;
+    }
+    state.activeSource = result.source;
+    state.lastGamepadGrip = { left: null, right: null };
+    $("gamepad-joint-status").textContent = "Lift uses the right stick vertically. Hold the D-pad to move the head.";
+    sendHeartbeat();
+    toast("Enabled " + (source === "browser" ? "Browser + Keyboard" : "Gamepad") + " controls.");
+  } finally {
+    state.controlStarting = false;
+    updateControlUI(currentRos());
+  }
 }
 
 async function stopControl(source = state.activeSource, reason = "") {
-  clearInterval(state.jogTimer);
-  state.jogTimer = null;
+  cancelPanelInput();
   clearInterval(state.baseLoop);
   state.baseLoop = null;
   state.baseKeys.clear();
@@ -1033,12 +1138,35 @@ async function stopControl(source = state.activeSource, reason = "") {
   state.cartesianSyncFailedArm = null;
   state.cartesianCommandInFlight = false;
   stopGyroStream();
-  if (reason) state.controlStatusMessage = reason;
-  else if (current) state.controlStatusMessage = "Motion controls stopped and disabled.";
+  if (current) {
+    clearTimeout(state.toastTimer);
+    $("toast").classList.remove("visible");
+    state.controlStatusMessage = "Sending stop to the robot…";
+  } else if (reason && !state.controlStopping) state.controlStatusMessage = reason;
+  state.controlStopping = Boolean(current) || state.controlStopping;
   updateControlUI(currentRos());
   if (current) {
-    try { await post("/api/control/stop", { source: source || current }); }
-    catch (error) { console.warn(error); }
+    try {
+      const stopSource = source || current;
+      const result = await post("/api/control/stop", { source: stopSource });
+      if (!result.stopped) throw new Error("Control is held by " + result.owner + ".");
+      const ros = currentRos();
+      if (ros?.control_owner === stopSource) ros.control_owner = null;
+      if (result.unheld_joints?.length) {
+        state.controlStatusMessage = "Controls disabled. No hold command was sent for " + result.unheld_joints.join(", ") +
+          ". Use the physical E-stop if the robot is still moving.";
+        toast(state.controlStatusMessage, true);
+      } else {
+        state.controlStatusMessage = reason || "Stop sent. Manual controls disabled.";
+      }
+    } catch (error) {
+      state.controlStatusMessage = "Controls disabled here. Stop not confirmed. Use the physical E-stop if the robot is still moving.";
+      toast(state.controlStatusMessage + " " + error.message, true);
+    } finally {
+      state.controlStopping = false;
+      refreshStatus(true).catch(() => {});
+      updateControlUI(currentRos());
+    }
   }
 }
 
@@ -1128,8 +1256,9 @@ function sendKeyboardBase() {
 }
 
 function handleKeyDown(event) {
-  if (!$("page-control").classList.contains("active-page")) return;
+  if (!isPage("control")) return;
   if (state.activeSource !== "browser") return;
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || $("pose-load-dialog").open) return;
   const target = event.target;
   if (target instanceof Element && target.closest("input, select, textarea, [contenteditable='true']")) return;
   const key = event.key.toLowerCase();
@@ -1340,19 +1469,7 @@ function updateGamepadStatus(pad) {
 
 async function stopGamepadControls(message = "Gamepad disconnected or browser focus lost. Controls stopped.") {
   if (state.activeSource !== "gamepad") return;
-  state.controlGeneration += 1;
-  try {
-    await sendBase("gamepad", { x: 0, y: 0, yaw: 0, lift_axis: 0 });
-    await post("/api/control/stop", { source: "gamepad" });
-  } catch (error) { console.warn(error); }
-  state.activeSource = null;
-  state.controlStatusMessage = message;
-  state.cartesianArm = null;
-  state.cartesianSyncing = false;
-  state.cartesianSyncFailedArm = null;
-  state.cartesianCommandInFlight = false;
-  stopGyroStream();
-  updateControlUI(currentRos());
+  await stopControl("gamepad", message);
 }
 
 async function pollGamepad() {
@@ -1551,8 +1668,9 @@ async function startFollower() {
   state.robotModelLoaded = false;
   state.robotModelLastAttempt = 0;
   if (window.robotViewer) window.robotViewer.clear();
-  setRobotModelMessage("Starting bringup; waiting for the active robot description.");
+  setRobotModelMessage("Waiting for the follower to publish its robot description.");
   $("log-role").value = "follower";
+  resetLogs();
   const result = await post("/api/robot/start", {
     profile: $("profile-select").value,
     cameras: $("camera-toggle").checked,
@@ -1561,18 +1679,18 @@ async function startFollower() {
     init_position_file: $("init-file").value.trim(),
     start_rviz: $("rviz-toggle").checked,
   });
-  state.logLoaded = false;
-  state.logRole = null;
-  state.logSnapshot = [];
   state.logDisplayLines = result.command && result.command.length
     ? ["$ " + formatCommand(result.command), "", "Waiting for bringup output…"]
-    : ["Starting follower and waiting for terminal output…"];
+    : ["Starting follower. Waiting for logs…"];
   $("log-output").textContent = state.logDisplayLines.join("\n");
   setPill("log-state-pill", "Starting", "warn");
-  $("log-panel").scrollIntoView({ behavior: "smooth", block: "start" });
-  startLogPolling();
-  toast("Follower bringup started. Terminal output is streaming below.");
-  await refreshStatus();
+  if (isPage("system")) {
+    if (displayLayout.isMobile()) displayLayout.setView("system", "logs");
+    else $("log-panel").scrollIntoView({ block: "start" });
+    syncSystemViews();
+  }
+  toast("Starting follower. Check process logs for progress.");
+  await refreshStatus(true);
   return result;
 }
 
@@ -1586,27 +1704,38 @@ async function stopFollower() {
   setRobotModelMessage("Start follower bringup to load the active URDF and mesh files.");
   toast("Follower and LG2 leader stopped.");
   state.logLoaded = false;
-  await refreshStatus();
+  await refreshStatus(true);
+}
+
+function setActionDisabled(id, disabled) {
+  const button = $(id);
+  button.dataset.unavailable = String(disabled);
+  button.disabled = disabled || button.dataset.pending === "true";
 }
 
 async function actionButton(button, action) {
+  if (button.disabled) return;
+  button.dataset.pending = "true";
   button.disabled = true;
   try { await action(); }
   catch (error) { toast(error.message, true); }
-  finally { button.disabled = false; }
+  finally {
+    delete button.dataset.pending;
+    button.disabled = button.dataset.unavailable === "true";
+  }
 }
 
 async function startRecording() {
   const cameras = Array.from(document.querySelectorAll(".camera-checks input[type=checkbox]:checked")).map((input) => input.value);
   const result = await post("/api/record/start", { name: $("recording-name").value.trim(), cameras });
   toast("Recording started: " + result.name);
-  await refreshStatus();
+  await refreshStatus(true);
 }
 
 async function stopRecording() {
   await post("/api/record/stop");
   toast("Video recording stopped and saved.");
-  await refreshStatus();
+  await refreshStatus(true);
   await refreshVideos();
 }
 
@@ -1719,6 +1848,7 @@ function closePlayback() {
     video.load();
   });
   state.playbackVideos = [];
+  state.playbackCameraChoice = null;
   $("video-playback-grid").replaceChildren();
   $("video-playback-panel").classList.add("hidden");
   $("video-playback-seek").value = "0";
@@ -1734,6 +1864,7 @@ function playRecording(group) {
   VIDEO_CAMERA_ORDER.forEach((camera) => {
     const tile = document.createElement("article");
     tile.className = "video-camera-tile";
+    tile.dataset.camera = camera;
     const heading = document.createElement("div");
     heading.className = "camera-tile-heading";
     const title = document.createElement("strong");
@@ -1770,8 +1901,15 @@ function playRecording(group) {
     tile.append(heading, view);
     host.append(tile);
   });
+  const cameraOptions = state.playbackVideos.map((video) => {
+    const camera = video.dataset.camera;
+    return new Option(VIDEO_CAMERA_LABELS[camera], camera);
+  });
+  if (cameraOptions.length > 1) cameraOptions.unshift(new Option("All cameras", "all"));
+  $("playback-camera-select").replaceChildren(...cameraOptions);
+  syncCameraChoices();
   $("video-playback-panel").classList.remove("hidden");
-  $("video-playback-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  $("video-playback-panel").scrollIntoView({ block: "start" });
   updatePlaybackControls();
 }
 
@@ -1795,7 +1933,22 @@ async function togglePlayback() {
 }
 
 function setCameraPreviewMessage(message, kind = "neutral") {
+  $("camera-preview-pill").removeAttribute("title");
   setPill("camera-preview-pill", message, kind);
+}
+
+function syncCameraChoices() {
+  const liveView = state.liveCameraChoice ?? (wideCameraView.matches ? "all" : "head");
+  $("live-camera-select").value = liveView;
+  $("camera-preview-grid").dataset.cameraView = liveView;
+
+  if (!state.playbackVideos.length) return;
+  const cameras = state.playbackVideos.map((video) => video.dataset.camera);
+  const primary = cameras.includes("head") ? "head" : cameras[0];
+  const defaultView = wideCameraView.matches && cameras.length > 1 ? "all" : primary;
+  const playbackView = state.playbackCameraChoice ?? defaultView;
+  $("playback-camera-select").value = playbackView;
+  $("video-playback-grid").dataset.cameraView = playbackView;
 }
 
 function resetCameraPreview() {
@@ -1804,76 +1957,93 @@ function resetCameraPreview() {
     const image = $("camera-preview-" + camera);
     image.removeAttribute("src");
     image.classList.add("hidden");
-    $("camera-" + camera + "-placeholder").classList.remove("hidden");
+    const placeholder = $("camera-" + camera + "-placeholder");
+    placeholder.textContent = "Waiting for camera";
+    placeholder.classList.remove("hidden");
     $("camera-" + camera + "-state").textContent = "Waiting";
   });
 }
 
 async function pollCameraPreview() {
-  if (state.cameraPreviewInFlight || !state.cameraPreviewActive || document.hidden) return;
-  state.cameraPreviewInFlight = true;
+  if (state.cameraPreviewRequest || !state.cameraPreviewActive || document.hidden) return;
+  const request = new AbortController();
+  state.cameraPreviewRequest = request;
+  let delay = 400;
   try {
-    const cursor = encodeURIComponent(JSON.stringify(state.cameraPreviewCursor));
-    const data = await api("/api/camera-preview?since=" + cursor);
+    const cameraView = displayLayout.isMobile() ? $("live-camera-select").value : "all";
+    const cameras = cameraView === "all" ? VIDEO_CAMERA_ORDER : [cameraView];
+    const query = new URLSearchParams({ live: "1", since: JSON.stringify(state.cameraPreviewCursor) });
+    if (cameraView !== "all") query.set("camera", cameraView);
+    const data = await api("/api/camera-preview?" + query, { signal: request.signal });
+    if (request.signal.aborted) return;
     let freshCount = 0;
-    VIDEO_CAMERA_ORDER.forEach((camera) => {
+    cameras.forEach((camera) => {
       const frame = data.frames && data.frames[camera];
       if (!frame) return;
       const image = $("camera-preview-" + camera);
       const placeholder = $("camera-" + camera + "-placeholder");
-      const age = frame.updated_at ? Date.now() / 1000 - frame.updated_at : Infinity;
-      if (frame.data && Number(frame.sequence) > state.cameraPreviewCursor[camera]) {
+      const fresh = Number.isFinite(frame.age_seconds) && frame.age_seconds < 2;
+      if (fresh && frame.data) {
         image.src = "data:" + (frame.mime_type || "image/jpeg") + ";base64," + frame.data;
         state.cameraPreviewCursor[camera] = Number(frame.sequence);
         image.classList.remove("hidden");
         placeholder.classList.add("hidden");
       }
-      if (Number.isFinite(age) && age < 2) {
+      if (fresh) {
         freshCount += 1;
         $("camera-" + camera + "-state").textContent = "Live";
       } else {
+        image.removeAttribute("src");
+        image.classList.add("hidden");
+        placeholder.textContent = frame.updated_at ? "Feed interrupted" : "Waiting for camera";
+        placeholder.classList.remove("hidden");
         $("camera-" + camera + "-state").textContent = frame.updated_at ? "Stale" : "Waiting";
       }
     });
-    setCameraPreviewMessage(freshCount ? "Live · " + freshCount + "/3" : "Waiting for cameras", freshCount ? "good" : "warn");
+    const label = cameraView === "all"
+      ? (freshCount ? "Live · " + freshCount + "/3" : "Waiting for cameras")
+      : (freshCount ? "Live" : "Waiting for " + VIDEO_CAMERA_LABELS[cameraView].toLowerCase());
+    setCameraPreviewMessage(label, freshCount ? "good" : "warn");
   } catch (error) {
-    setCameraPreviewMessage("Preview unavailable", "bad");
-    console.warn("Camera preview stopped:", error);
+    if (request.signal.aborted) return;
+    resetCameraPreview();
+    setCameraPreviewMessage("Preview unavailable · retrying", "warn");
+    $("camera-preview-pill").title = error.message;
+    delay = 2000;
   } finally {
-    state.cameraPreviewInFlight = false;
+    if (state.cameraPreviewRequest === request) {
+      state.cameraPreviewRequest = null;
+      state.cameraPreviewTimer = setTimeout(pollCameraPreview, delay);
+    }
   }
 }
 
-async function startCameraPreview() {
-  if (state.cameraPreviewActive) return;
+function startCameraPreview() {
+  if (state.cameraPreviewActive || document.hidden) return;
   state.cameraPreviewActive = true;
   resetCameraPreview();
   setCameraPreviewMessage("Connecting…", "warn");
-  try {
-    await post("/api/camera-preview/start");
-    await pollCameraPreview();
-    clearInterval(state.cameraPreviewTimer);
-    state.cameraPreviewTimer = setInterval(() => pollCameraPreview().catch(() => {}), 400);
-  } catch (error) {
-    state.cameraPreviewActive = false;
-    setCameraPreviewMessage("Preview unavailable", "bad");
-    throw error;
-  }
+  pollCameraPreview();
 }
 
-async function stopCameraPreview() {
-  clearInterval(state.cameraPreviewTimer);
+function stopCameraPreview() {
+  clearTimeout(state.cameraPreviewTimer);
   state.cameraPreviewTimer = null;
+  state.cameraPreviewRequest?.abort();
+  state.cameraPreviewRequest = null;
   if (!state.cameraPreviewActive) return;
   state.cameraPreviewActive = false;
   resetCameraPreview();
   setCameraPreviewMessage("Preview off", "neutral");
-  try { await post("/api/camera-preview/stop"); }
-  catch (error) { console.warn("Could not stop camera preview subscriptions:", error); }
 }
 
-async function navigateToVideoPage() {
-  await Promise.all([refreshVideos(), startCameraPreview()]);
+function syncVideoViews() {
+  if (isVisibleView("recordings", "video", "live")) startCameraPreview();
+  else stopCameraPreview();
+  if (!isVisibleView("recordings", "video", "library") && state.playbackVideos.length) {
+    state.playbackVideos.forEach((video) => video.pause());
+    updatePlaybackControls();
+  }
 }
 
 async function refreshTopics() {
@@ -1900,9 +2070,18 @@ function renderTopics() {
   }
   list.forEach((topic) => {
     const row = document.createElement("tr");
-    for (const value of [topic.name, topic.type, topic.publishers, topic.subscribers]) {
+    row.dataset.topicRow = "";
+    const columns = [[topic.name], [topic.type], [topic.publishers, " pub."], [topic.subscribers, " sub."]];
+    for (const [value, label] of columns) {
       const cell = document.createElement("td");
       cell.textContent = String(value);
+      if (label) {
+        const hint = document.createElement("span");
+        hint.className = "mobile-only";
+        hint.setAttribute("aria-hidden", "true");
+        hint.textContent = label;
+        cell.append(hint);
+      }
       row.append(cell);
     }
     const actionCell = document.createElement("td");
@@ -1919,92 +2098,173 @@ function renderTopics() {
 }
 
 async function inspectTopic(topic) {
+  if (state.topicSelecting) return;
+  stopTopicPolling();
+  state.topicSelecting = true;
+  let selected = false;
   try {
     await post("/api/topics/select", { topic: topic.name });
     state.selectedTopic = topic;
     $("selected-topic-name").textContent = topic.name;
     $("selected-topic-type").textContent = topic.type;
     $("topic-value").textContent = "Waiting for a message…";
-    if (state.topicTimer) clearInterval(state.topicTimer);
-    await refreshTopicValue();
-    state.topicTimer = setInterval(refreshTopicValue, 1000);
-  } catch (error) { toast(error.message, true); }
+    selected = true;
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    state.topicSelecting = false;
+    if (selected && displayLayout.isMobile() && isPage("topics") && !document.hidden) {
+      displayLayout.setView("topics", "message");
+      window.scrollTo(0, 0);
+      $("selected-topic-name").focus({ preventScroll: true });
+    }
+    syncTopicView();
+  }
+}
+
+function startTopicPolling() {
+  if (state.topicTimer || !state.selectedTopic) return;
+  refreshTopicValue();
+  state.topicTimer = setInterval(refreshTopicValue, 1000);
+}
+
+function stopTopicPolling() {
+  clearInterval(state.topicTimer);
+  state.topicTimer = null;
+  state.topicRequest?.abort();
+  state.topicRequest = null;
+}
+
+function syncTopicView() {
+  if (isVisibleView("topics", "topics", "message")) startTopicPolling();
+  else stopTopicPolling();
 }
 
 async function refreshTopicValue() {
-  if (!state.selectedTopic) return;
+  if (!state.selectedTopic || state.topicSelecting || state.topicRequest || document.hidden) return;
+  const request = new AbortController();
+  state.topicRequest = request;
   try {
-    const result = await api("/api/topic-value");
+    const result = await api("/api/topic-value", { signal: request.signal });
+    if (request.signal.aborted) return;
+    if (result.topic !== state.selectedTopic.name) {
+      $("topic-value").textContent = "This shared topic subscription changed. Select Inspect to reconnect.";
+      stopTopicPolling();
+      return;
+    }
     $("topic-value").textContent = result.value === null ? "No message received yet." : JSON.stringify(result.value, null, 2);
-  } catch (error) { $("topic-value").textContent = error.message; }
+  } catch (error) {
+    if (!request.signal.aborted) $("topic-value").textContent = error.message;
+  } finally {
+    if (state.topicRequest === request) state.topicRequest = null;
+  }
 }
 
-function navigate(page) {
-  if (state.activeSource && page !== "control") {
+function isPage(page) {
+  return $("page-" + page).classList.contains("active-page");
+}
+
+function isVisibleView(page, group, view) {
+  return !document.hidden && isPage(page) && displayLayout.isView(group, view);
+}
+
+function refreshVisibleLibrary() {
+  if (isVisibleView("recordings", "video", "library")) refreshVideos().catch((error) => toast(error.message, true));
+}
+
+function cancelPanelInput() {
+  endJog();
+  Object.values(state.gripTimers).forEach((timer) => clearTimeout(timer));
+}
+
+function handleDisplayLayoutChange() {
+  cancelPanelInput();
+  syncJointGroupLayout();
+  updateControlUI(currentRos());
+  syncSystemViews();
+  syncVideoViews();
+  syncTopicView();
+  refreshVisibleLibrary();
+}
+
+function handleMobileViewChange(group) {
+  if (group === "system") syncSystemViews();
+  if (group === "browser") cancelPanelInput();
+  if (group === "video") {
+    syncVideoViews();
+    refreshVisibleLibrary();
+  }
+  if (group === "topics") syncTopicView();
+}
+
+function navigateFromHash(focus = false) {
+  const hash = window.location.hash.slice(1);
+  const page = Object.hasOwn(PAGE_TITLES, hash) ? hash : "dashboard";
+  if ((state.activeSource || state.controlStarting) && page !== "control") {
     stopControl(state.activeSource, "Motion controls stopped because you left the Controls page.");
   }
   document.querySelectorAll(".page").forEach((section) => section.classList.remove("active-page"));
-  document.querySelectorAll(".nav-item").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
+  document.querySelectorAll(".nav-item").forEach((link) => {
+    const current = link.dataset.page === page;
+    link.classList.toggle("active", current);
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
   $("page-" + page).classList.add("active-page");
-  const title = { dashboard: "Dashboard", system: "System", control: "Controls", foxglove: "Foxglove", recordings: "Video", topics: "ROS Topics" }[page] || page;
-  $("page-title").textContent = title;
-  if (page !== "recordings") {
-    stopCameraPreview().catch(() => {});
-    state.playbackVideos.forEach((video) => video.pause());
-    updatePlaybackControls();
+  $("page-title").textContent = PAGE_TITLES[page];
+  if (focus) {
+    window.scrollTo(0, 0);
+    $("page-title").focus({ preventScroll: true });
   }
-  if (page === "system") {
-    state.logLoaded = false;
-    state.logRole = null;
-    state.logSnapshot = [];
-    state.logDisplayLines = [];
-    refreshLogs().catch(() => {});
-    startLogPolling();
-    if (window.robotViewer) window.robotViewer.resize();
-    loadRobotModel().catch((error) => setRobotModelMessage(error.message, true));
-  } else {
-    clearInterval(state.logTimer);
-    state.logTimer = null;
+  if (page === "system") resetLogs();
+  syncSystemViews();
+  syncVideoViews();
+  syncTopicView();
+  if (page === "dashboard") refreshDashboard().catch(() => {});
+  refreshVisibleLibrary();
+  if (page === "topics") {
+    refreshTopics().catch((error) => { $("topic-inspector-status").textContent = error.message; });
   }
-  if (page === "dashboard") refreshDashboard().catch((error) => toast(error.message, true));
-  if (page === "recordings") navigateToVideoPage().catch((error) => toast(error.message, true));
-  if (page === "topics") refreshTopics().catch((error) => toast(error.message, true));
 }
 
 function wireEvents() {
-  document.querySelectorAll(".nav-item").forEach((button) => button.addEventListener("click", () => navigate(button.dataset.page)));
+  window.addEventListener("hashchange", () => navigateFromHash(true));
   $("refresh-button").addEventListener("click", () => {
-    refreshStatus().catch((error) => toast(error.message, true));
-    refreshDashboard().catch((error) => toast(error.message, true));
+    refreshStatus(true).catch(() => {});
+    if (isPage("dashboard")) refreshDashboard().catch(() => {});
+    if (isPage("system")) refreshLogs();
   });
   $("robot-view-reset").addEventListener("click", () => { if (window.robotViewer) window.robotViewer.resetView(); });
+  $("robot-zoom-in").addEventListener("click", () => window.robotViewer?.changeZoom(1.15));
+  $("robot-zoom-out").addEventListener("click", () => window.robotViewer?.changeZoom(1 / 1.15));
   $("robot-model-retry").addEventListener("click", () => {
     state.robotModelLoaded = false;
     loadRobotModel(true).catch((error) => setRobotModelMessage(error.message, true));
   });
   $("profile-select").addEventListener("change", () => { setProfileDefaults(); renderJointPresets(); });
+  $("init-toggle").addEventListener("change", () => { $("init-file").disabled = !$("init-toggle").checked; });
   $("gamepad-layout-select").addEventListener("change", () => {
     try { localStorage.setItem("custom-manager-gamepad-layout", $("gamepad-layout-select").value); } catch { /* storage is optional */ }
   });
   $("start-robot").addEventListener("click", () => actionButton($("start-robot"), startFollower));
   $("stop-robot").addEventListener("click", () => actionButton($("stop-robot"), stopFollower));
-  $("start-zenoh").addEventListener("click", () => actionButton($("start-zenoh"), async () => { await post("/api/zenoh/start"); toast("Zenoh daemon is running."); await refreshStatus(); }));
-  $("stop-zenoh").addEventListener("click", () => actionButton($("stop-zenoh"), async () => { await post("/api/zenoh/stop"); toast("Zenoh daemon stopped."); await refreshStatus(); }));
-  $("start-leader").addEventListener("click", () => actionButton($("start-leader"), async () => { await post("/api/leader/start"); toast("LG2 leader started."); await refreshStatus(); }));
-  $("stop-leader").addEventListener("click", () => actionButton($("stop-leader"), async () => { await post("/api/leader/stop"); toast("LG2 leader stopped."); await refreshStatus(); }));
-  $("refresh-logs").addEventListener("click", () => refreshLogs().catch((error) => toast(error.message, true)));
+  $("start-zenoh").addEventListener("click", () => actionButton($("start-zenoh"), async () => { await post("/api/zenoh/start"); toast("Zenoh daemon is running."); await refreshStatus(true); }));
+  $("stop-zenoh").addEventListener("click", () => actionButton($("stop-zenoh"), async () => { await post("/api/zenoh/stop"); toast("Zenoh daemon stopped."); await refreshStatus(true); }));
+  $("start-leader").addEventListener("click", () => actionButton($("start-leader"), async () => { await post("/api/leader/start"); toast("LG2 leader started."); await refreshStatus(true); }));
+  $("stop-leader").addEventListener("click", () => actionButton($("stop-leader"), async () => { await post("/api/leader/stop"); toast("LG2 leader stopped."); await refreshStatus(true); }));
+  $("refresh-logs").addEventListener("click", refreshLogs);
+  $("log-follow").addEventListener("change", () => {
+    if ($("log-follow").checked) $("log-output").scrollTop = $("log-output").scrollHeight;
+  });
   $("log-role").addEventListener("change", () => {
-    state.logLoaded = false;
-    state.logRole = null;
-    state.logSnapshot = [];
-    state.logDisplayLines = [];
-    refreshLogs().catch((error) => toast(error.message, true));
+    resetLogs();
+    refreshLogs();
   });
 
   $("mode-browser").addEventListener("click", () => selectControlMode("browser"));
   $("mode-gamepad").addEventListener("click", () => selectControlMode("gamepad"));
-  $("enable-control").addEventListener("click", () => actionButton($("enable-control"), startControl));
-  $("disable-control").addEventListener("click", () => actionButton($("disable-control"), async () => { await stopControl(); toast("Motion control stopped and disabled."); }));
+  $("enable-control").addEventListener("click", () => startControl().catch((error) => toast(error.message, true)));
+  $("disable-control").addEventListener("click", () => stopControl());
   $("joint-step").addEventListener("change", updateJointPrecision);
   $("joint-motion-speed").addEventListener("change", () => {
     try { localStorage.setItem("custom-manager-joint-motion-speed", $("joint-motion-speed").value); }
@@ -2045,6 +2305,17 @@ function wireEvents() {
   });
   window.addEventListener("pointerup", endJog);
   window.addEventListener("pointercancel", endJog);
+  $("joint-controls-list").addEventListener("lostpointercapture", endJog);
+  $("joint-controls-list").addEventListener("toggle", (event) => {
+    const group = event.target;
+    if (!group.matches(".joint-control-group")) return;
+    if (!group.open) endJog();
+    if (displayLayout.isMobile() && group.open) {
+      $("joint-controls-list").querySelectorAll(".joint-control-group[open]").forEach((other) => {
+        if (other !== group) other.open = false;
+      });
+    }
+  }, true);
   $("joint-controls-list").addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !event.target.matches(".joint-target-number")) return;
     event.preventDefault();
@@ -2056,8 +2327,8 @@ function wireEvents() {
   $("save-joint-preset").addEventListener("click", () => actionButton($("save-joint-preset"), saveJointPreset));
   $("load-joint-preset").addEventListener("click", () => actionButton($("load-joint-preset"), loadJointPreset));
   $("delete-joint-preset").addEventListener("click", () => actionButton($("delete-joint-preset"), deleteJointPreset));
-  $("start-moveit").addEventListener("click", () => actionButton($("start-moveit"), async () => { await post("/api/moveit/start"); toast("MoveIt started."); await refreshStatus(); }));
-  $("stop-moveit").addEventListener("click", () => actionButton($("stop-moveit"), async () => { await post("/api/moveit/stop"); toast("MoveIt stopped."); await refreshStatus(); }));
+  $("start-moveit").addEventListener("click", () => actionButton($("start-moveit"), async () => { await post("/api/moveit/start"); toast("MoveIt started."); await refreshStatus(true); }));
+  $("stop-moveit").addEventListener("click", () => actionButton($("stop-moveit"), async () => { await post("/api/moveit/stop"); toast("MoveIt stopped."); await refreshStatus(true); }));
 
   ["left", "right"].forEach((side) => {
     const slider = $("gripper-" + side);
@@ -2081,24 +2352,24 @@ function wireEvents() {
     updateGyroSensorStatus();
   });
   window.addEventListener("blur", () => {
-    if (state.activeSource) {
+    if (state.activeSource || state.controlStarting) {
       stopControl(state.activeSource, "Motion controls stopped because the manager window lost focus. Re-enable controls when you return.");
     }
   });
   window.addEventListener("pagehide", () => {
-    if (state.activeSource) stopControl(state.activeSource, "Motion controls stopped because the manager page closed.");
-    if (state.cameraPreviewActive) {
-      navigator.sendBeacon("/api/camera-preview/stop", new Blob(["{}"], { type: "application/json" }));
-    }
+    if (state.activeSource || state.controlStarting) stopControl(state.activeSource, "Motion controls stopped because the manager page closed.");
+    stopCameraPreview();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && state.activeSource) {
+    if (document.hidden && (state.activeSource || state.controlStarting)) {
       stopControl(state.activeSource, "Motion controls stopped because the manager tab became hidden.");
     }
-    if (document.hidden) {
-      stopCameraPreview().catch(() => {});
-    } else if ($("page-recordings").classList.contains("active-page")) {
-      startCameraPreview().catch((error) => toast(error.message, true));
+    syncSystemViews();
+    syncVideoViews();
+    syncTopicView();
+    if (!document.hidden) {
+      refreshStatus().catch(() => {});
+      if (isPage("dashboard")) refreshDashboard().catch(() => {});
     }
   });
 
@@ -2109,7 +2380,7 @@ function wireEvents() {
     toast("Checking Foxglove bridge in ai_worker; installing it in this container if needed.");
     try {
       const result = await post("/api/foxglove/start");
-      toast(result.already_running
+      toast(offlinePreview ? "Simulated bridge started." : result.already_running
         ? "A Foxglove bridge is already listening on port 8765."
         : (result.installed_now
           ? "Foxglove bridge was installed in ai_worker and is listening on port 8765."
@@ -2118,11 +2389,11 @@ function wireEvents() {
       toast(error.message, true);
     } finally {
       state.foxgloveStarting = false;
-      await refreshStatus().catch((error) => console.warn(error));
+      await refreshStatus(true).catch(() => {});
       updateFoxglove(currentRos() && currentRos().processes ? currentRos().processes.foxglove : null);
     }
   });
-  $("stop-foxglove").addEventListener("click", () => actionButton($("stop-foxglove"), async () => { await post("/api/foxglove/stop"); toast("Foxglove bridge stopped."); await refreshStatus(); }));
+  $("stop-foxglove").addEventListener("click", () => actionButton($("stop-foxglove"), async () => { await post("/api/foxglove/stop"); toast("Foxglove bridge stopped."); await refreshStatus(true); }));
   $("copy-foxglove").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("foxglove-url").textContent); toast("Connection address copied."); }
     catch { toast("Could not access the clipboard.", true); }
@@ -2137,6 +2408,19 @@ function wireEvents() {
   $("close-video").addEventListener("click", closePlayback);
   $("video-play-pause").addEventListener("click", () => togglePlayback().catch((error) => toast(error.message, true)));
   $("video-playback-seek").addEventListener("input", () => seekPlayback(Number($("video-playback-seek").value)));
+  $("live-camera-select").addEventListener("change", () => {
+    state.liveCameraChoice = $("live-camera-select").value;
+    syncCameraChoices();
+    if (state.cameraPreviewActive && !state.cameraPreviewRequest) {
+      clearTimeout(state.cameraPreviewTimer);
+      pollCameraPreview();
+    }
+  });
+  $("playback-camera-select").addEventListener("change", () => {
+    state.playbackCameraChoice = $("playback-camera-select").value;
+    syncCameraChoices();
+  });
+  wideCameraView.addEventListener("change", syncCameraChoices);
   $("refresh-topics").addEventListener("click", () => refreshTopics().catch((error) => toast(error.message, true)));
   $("topic-filter").addEventListener("input", renderTopics);
 }
@@ -2144,11 +2428,13 @@ function wireEvents() {
 async function bootstrap() {
   if (window.RobotModelViewer && $("robot-viewer-canvas")) {
     try {
-      window.robotViewer = new window.RobotModelViewer($("robot-viewer-canvas"), $("robot-viewer-message"));
+      window.robotViewer = new window.RobotModelViewer($("robot-viewer-canvas"));
     } catch (error) {
-      setRobotModelMessage(error instanceof Error ? error.message : "Could not initialize the robot model viewer.", true);
+      setRobotModelMessage(error instanceof Error ? error.message : "Could not initialize the robot model viewer.", true, false);
     }
   }
+  displayLayout.bind(handleDisplayLayoutChange, handleMobileViewChange);
+  syncCameraChoices();
   wireEvents();
   try {
     const savedLayout = localStorage.getItem("custom-manager-gamepad-layout");
@@ -2157,6 +2443,14 @@ async function bootstrap() {
     if (["0.5", "1", "1.5"].includes(savedMotionSpeed)) $("joint-motion-speed").value = savedMotionSpeed;
   } catch { /* storage is optional */ }
   updateGripperLabels();
+  updateControlUI(null);
+  if (offlinePreview) {
+    $("foxglove-help").textContent = "Start or stop the simulated bridge. Open the live console to connect Foxglove Desktop to a robot.";
+    for (const id of ["foxglove-address", "open-foxglove", "foxglove-setup"]) $(id).classList.add("hidden");
+  }
+  updateFoxglove(null);
+  updateRecordingStatus(null);
+  navigateFromHash();
   showApp();
   window.addEventListener("beforeunload", () => {
     if (state.activeSource) {

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AI Worker Console
+Comment=Monitor and operate AI Worker
+Exec=/opt/ai-worker-robot-manager/ai-worker-robot-manager
+Icon=local.aiworker.RobotManager
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=local.aiworker.RobotManager

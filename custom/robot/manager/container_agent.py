@@ -148,6 +148,7 @@ class ManagerRosNode(Node):
     def __init__(self) -> None:
         super().__init__("custom_robot_manager_bridge")
         self._lock = threading.RLock()
+        self._shutting_down = False
         self._processes: dict[str, ManagedProcess] = {}
         self._completed_process_logs: dict[str, dict[str, Any]] = {}
         self._profile: str | None = None
@@ -158,6 +159,7 @@ class ManagerRosNode(Node):
         self._lift_axis = 0.0
         self._head_axes = (0.0, 0.0)
         self._joint_positions: dict[str, float] = {}
+        self._joint_position_at: dict[str, float] = {}
         self._joint_velocities: dict[str, float] = {}
         self._joint_state_at = 0.0
         self._joint_limits: dict[str, dict[str, Any]] = {}
@@ -169,6 +171,7 @@ class ManagerRosNode(Node):
         self._camera_preview_frames: dict[str, dict[str, Any]] = {}
         self._camera_preview_last_encoded: dict[str, float] = {}
         self._camera_preview_sequence = 0
+        self._camera_preview_generation = 0
         self._camera_preview_last_request = 0.0
         self._description_client = self.create_client(
             GetParameters,
@@ -179,6 +182,7 @@ class ManagerRosNode(Node):
         self._topic_value_at = 0.0
         self._topic_subscription = None
         self._topic_subscription_name: str | None = None
+        self._topic_subscription_generation = 0
         self._last_commanded_joints: set[str] = set()
         self._joint_jog_targets: dict[str, tuple[str, float, float]] = {}
         self._joint_publishers: dict[str, Any] = {}
@@ -430,6 +434,8 @@ class ManagerRosNode(Node):
 
             self._camera_preview_frames.clear()
             self._camera_preview_last_encoded.clear()
+            self._camera_preview_generation += 1
+            generation = self._camera_preview_generation
             qos = QoSProfile(
                 reliability=ReliabilityPolicy.BEST_EFFORT,
                 durability=DurabilityPolicy.VOLATILE,
@@ -437,16 +443,16 @@ class ManagerRosNode(Node):
                 depth=1,
             )
             for camera, topic in CAMERA_TOPICS.items():
-                callback = lambda message, selected=camera: self._camera_preview_cb(message, selected)
+                callback = lambda message, selected=camera: self._camera_preview_cb(message, selected, generation)
                 self._camera_preview_subscriptions[camera] = self.create_subscription(
                     CompressedImage, topic, callback, qos
                 )
         return {"started": True, "cameras": list(CAMERA_TOPICS)}
 
-    def _camera_preview_cb(self, message: CompressedImage, camera: str) -> None:
+    def _camera_preview_cb(self, message: CompressedImage, camera: str, generation: int) -> None:
         now = time.monotonic()
         with self._camera_preview_lock:
-            if not self._camera_preview_subscriptions:
+            if not self._camera_preview_subscriptions or generation != self._camera_preview_generation:
                 return
             if now - self._camera_preview_last_encoded.get(camera, 0.0) < 0.38:
                 return
@@ -472,25 +478,29 @@ class ManagerRosNode(Node):
             mime_type = "image/png" if "png" in image_format or payload.startswith(b"\x89PNG") else "image/jpeg"
 
         with self._camera_preview_lock:
-            if not self._camera_preview_subscriptions:
+            if not self._camera_preview_subscriptions or generation != self._camera_preview_generation:
                 return
             self._camera_preview_sequence += 1
             self._camera_preview_frames[camera] = {
                 "sequence": self._camera_preview_sequence,
                 "updated_at": time.time(),
+                "updated_monotonic": now,
                 "mime_type": mime_type,
                 "data": payload,
             }
 
-    def camera_preview_frames(self, since: Any) -> dict[str, Any]:
+    def camera_preview_frames(self, since: Any, live: bool = False, selected_camera: str | None = None) -> dict[str, Any]:
         if not isinstance(since, dict):
             since = {}
         with self._camera_preview_lock:
+            if live and not self._camera_preview_subscriptions:
+                self.start_camera_preview()
             if self._camera_preview_subscriptions:
                 self._camera_preview_last_request = time.monotonic()
             frames = dict(self._camera_preview_frames)
             active = bool(self._camera_preview_subscriptions)
 
+        now = time.monotonic()
         result: dict[str, Any] = {"active": active, "frames": {}}
         for camera in CAMERA_TOPICS:
             frame = frames.get(camera)
@@ -500,19 +510,22 @@ class ManagerRosNode(Node):
             latest = {
                 "sequence": frame["sequence"],
                 "updated_at": frame["updated_at"],
+                "age_seconds": now - frame["updated_monotonic"],
                 "mime_type": frame["mime_type"],
             }
             try:
                 last_sequence = int(since.get(camera, 0))
             except (TypeError, ValueError):
                 last_sequence = 0
-            if frame["sequence"] > last_sequence:
+            if (selected_camera is None or selected_camera == camera) and frame["sequence"] != last_sequence:
                 latest["data"] = base64.b64encode(frame["data"]).decode("ascii")
             result["frames"][camera] = latest
         return result
 
-    def stop_camera_preview(self) -> dict[str, Any]:
+    def stop_camera_preview(self, idle_only: bool = False) -> dict[str, Any]:
         with self._camera_preview_lock:
+            if idle_only and time.monotonic() - self._camera_preview_last_request <= 2.0:
+                return {"stopped": False}
             subscriptions = list(self._camera_preview_subscriptions.values())
             self._camera_preview_subscriptions.clear()
             self._camera_preview_frames.clear()
@@ -523,13 +536,7 @@ class ManagerRosNode(Node):
         return {"stopped": True}
 
     def _expire_camera_preview(self) -> None:
-        with self._camera_preview_lock:
-            expired = bool(
-                self._camera_preview_subscriptions
-                and time.monotonic() - self._camera_preview_last_request > 2.0
-            )
-        if expired:
-            self.stop_camera_preview()
+        self.stop_camera_preview(idle_only=True)
 
     def _joint_state_cb(self, message: JointState) -> None:
         received = time.monotonic()
@@ -537,6 +544,7 @@ class ManagerRosNode(Node):
             for index, name in enumerate(message.name):
                 if index < len(message.position) and math.isfinite(message.position[index]):
                     self._joint_positions[name] = float(message.position[index])
+                    self._joint_position_at[name] = received
                 if index < len(message.velocity) and math.isfinite(message.velocity[index]):
                     self._joint_velocities[name] = float(message.velocity[index])
             self._joint_state_at = received
@@ -818,19 +826,20 @@ class ManagerRosNode(Node):
     def _base_timer_cb(self) -> None:
         message = Twist()
         with self._lock:
-            if self._owner not in {"browser", "gamepad", "foxglove"}:
+            now = time.monotonic()
+            if self._owner not in ALLOWED_SOURCES or now > self._lease_until:
                 return
             x, y, yaw = self._base_command
-            if time.monotonic() - self._base_command_at <= 0.35:
+            if now - self._base_command_at <= 0.35:
                 message.linear.x = x
                 message.linear.y = y
                 message.angular.z = yaw
-        self._base_pub.publish(message)
+            self._base_pub.publish(message)
 
     def _lift_timer_cb(self) -> None:
-        now = time.monotonic()
         with self._lock:
-            if self._owner not in {"gamepad", "foxglove"}:
+            now = time.monotonic()
+            if self._owner not in {"gamepad", "foxglove"} or now > self._lease_until:
                 return
             if now - self._base_command_at > 0.35:
                 self._lift_axis = 0.0
@@ -862,9 +871,9 @@ class ManagerRosNode(Node):
             self._joint_jog_targets.pop("lift_joint", None)
 
     def _head_timer_cb(self) -> None:
-        now = time.monotonic()
         with self._lock:
-            if self._owner not in {"gamepad", "foxglove"}:
+            now = time.monotonic()
+            if self._owner not in {"gamepad", "foxglove"} or now > self._lease_until:
                 return
             if now - self._base_command_at > 0.35:
                 self._head_axes = (0.0, 0.0)
@@ -905,26 +914,9 @@ class ManagerRosNode(Node):
                 self._joint_jog_targets.pop(joint, None)
 
     def _watchdog_cb(self) -> None:
-        now = time.monotonic()
         with self._lock:
-            expired = self._owner is not None and now > self._lease_until
-            if not expired:
-                return
-            base_was_owned = self._owner in {"browser", "gamepad", "foxglove"}
-            self._owner = None
-            self._cartesian_active_arm = None
-            self._cartesian_generation += 1
-            self._base_command = (0.0, 0.0, 0.0)
-            self._base_command_at = 0.0
-            self._lift_axis = 0.0
-            self._head_axes = (0.0, 0.0)
-            moving = set(self._last_commanded_joints)
-            self._last_commanded_joints.clear()
-            self._joint_jog_targets.clear()
-        if base_was_owned:
-            self._publish_zero_twist()
-        if moving:
-            self._hold_joints(moving)
+            if self._owner is not None and time.monotonic() > self._lease_until:
+                self.stop_control()
 
     def _process_reader(self, managed: ManagedProcess) -> None:
         stream = managed.process.stdout
@@ -944,6 +936,8 @@ class ManagerRosNode(Node):
         stdin_pipe: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
+            if self._shutting_down:
+                raise RuntimeError("The manager is shutting down.")
             current = self._processes.get(role)
             if current and current.process.poll() is None:
                 return {"running": True, "already_running": True, "role": role, "command": current.command}
@@ -978,6 +972,7 @@ class ManagerRosNode(Node):
             "running": False,
             "profile": managed.profile,
             "command": managed.command,
+            "started_at": managed.started_at,
             "lines": managed.logs(400),
         }
         with self._lock:
@@ -1415,6 +1410,8 @@ class ManagerRosNode(Node):
         if source not in ALLOWED_SOURCES:
             raise ValueError("Unknown control source.")
         with self._lock:
+            if self._shutting_down:
+                raise RuntimeError("The manager is shutting down.")
             follower = self._processes.get("follower")
             leader = self._processes.get("leader")
             managed_follower_running = bool(follower and follower.process.poll() is None)
@@ -1434,7 +1431,9 @@ class ManagerRosNode(Node):
                 raise RuntimeError("Stop the official LG2 leader service before enabling manual motion controls.")
             if time.monotonic() - self._joint_state_at > 0.5 or not self._joint_positions:
                 raise RuntimeError("Fresh /joint_states feedback is not available yet.")
-            if self._owner and self._owner != source and time.monotonic() < self._lease_until:
+            if self._owner is not None and time.monotonic() > self._lease_until:
+                self.stop_control()
+            if self._owner and self._owner != source:
                 raise RuntimeError(f"Motion control is already held by {self._owner}.")
             self._owner = source
             self._joint_jog_targets.clear()
@@ -1461,6 +1460,7 @@ class ManagerRosNode(Node):
             base_was_owned = self._owner in {"browser", "gamepad", "foxglove"}
             self._owner = None
             self._cartesian_active_arm = None
+            self._cartesian_gripper_hold_position = None
             self._cartesian_generation += 1
             self._lease_until = 0.0
             self._base_command = (0.0, 0.0, 0.0)
@@ -1470,11 +1470,14 @@ class ManagerRosNode(Node):
             moving = set(self._last_commanded_joints)
             self._last_commanded_joints.clear()
             self._joint_jog_targets.clear()
-        if base_was_owned:
-            self._publish_zero_twist()
-        if moving:
-            self._hold_joints(moving)
-        return {"stopped": True}
+            # Order the stop output after any already-publishing command and
+            # before another enable or motion command can acquire the lock.
+            try:
+                if base_was_owned:
+                    self._publish_zero_twist()
+            finally:
+                unheld = self._hold_joints(moving)
+            return {"stopped": True, "unheld_joints": unheld}
 
     def _route_for_joint(self, name: str) -> str | None:
         if name.startswith("arm_l_joint") or name == "gripper_l_joint1":
@@ -1502,17 +1505,16 @@ class ManagerRosNode(Node):
         duration: float = 0.35,
         velocities: dict[str, float] | None = None,
     ) -> None:
+        """Publish under the control lock so a stop orders after this command."""
         grouped: dict[str, list[tuple[str, float]]] = {}
-        with self._lock:
-            limits = dict(self._joint_limits)
         for name, position in positions.items():
             route = self._route_for_joint(name)
-            limit = limits.get(name)
+            limit = self._joint_limits.get(name)
             if route is None or limit is None:
                 raise ValueError(f"Joint {name} is not supported by the active robot model.")
             if not math.isfinite(position) or position < limit["lower"] or position > limit["upper"]:
                 raise ValueError(f"Target for {name} is outside its robot-description limits.")
-            if self.count_subscribers(route) < 1:
+            if route not in grouped and self.count_subscribers(route) < 1:
                 raise RuntimeError(f"No active controller is listening for {name} commands.")
             grouped.setdefault(route, []).append((name, float(position)))
         for topic, items in grouped.items():
@@ -1528,19 +1530,34 @@ class ManagerRosNode(Node):
             point.time_from_start.nanosec = int((seconds % 1.0) * 1_000_000_000)
             message.points = [point]
             self._publisher_for(topic).publish(message)
-        with self._lock:
-            self._last_commanded_joints.update(positions)
+            if self._owner is not None:
+                self._last_commanded_joints.update(message.joint_names)
 
-    def _hold_joints(self, joints: set[str]) -> None:
-        if time.monotonic() - self._joint_state_at > 0.5:
-            return
-        with self._lock:
-            positions = {name: self._joint_positions[name] for name in joints if name in self._joint_positions}
-        if positions:
+    def _hold_joints(self, joints: set[str]) -> list[str]:
+        now = time.monotonic()
+        by_route: dict[str, dict[str, float]] = {}
+        unheld = []
+        for name in sorted(joints):
+            route = self._route_for_joint(name)
+            position = self._joint_positions.get(name)
+            limit = self._joint_limits.get(name)
+            if (
+                route is None or position is None or limit is None
+                or now - self._joint_position_at.get(name, -math.inf) > 0.5
+                or not limit["lower"] <= position <= limit["upper"]
+            ):
+                unheld.append(name)
+                continue
+            by_route.setdefault(route, {})[name] = position
+        for positions in by_route.values():
             try:
-                self._publish_joint_positions(positions, duration=0.2)
+                self._publish_joint_positions(positions, duration=0.2, velocities=dict.fromkeys(positions, 0.0))
             except (RuntimeError, ValueError):
-                self.get_logger().warning("Could not publish a hold target while stopping motion")
+                unheld.extend(positions)
+        unheld.sort()
+        if unheld:
+            self.get_logger().warning(f"Could not send hold targets for {', '.join(unheld)}")
+        return unheld
 
     def jog_joint(self, request: dict[str, Any]) -> dict[str, Any]:
         source = str(request.get("source", ""))
@@ -1554,33 +1571,22 @@ class ManagerRosNode(Node):
         duration = float(request.get("duration", 0.35))
         if not math.isfinite(duration) or not 0.05 <= duration <= 2.0:
             raise ValueError("Joint jog duration must be between 0.05 and 2 seconds.")
-        now = time.monotonic()
         with self._lock:
             self._require_owner(source)
+            now = time.monotonic()
             if now - self._joint_state_at > 0.5:
                 raise RuntimeError("Joint feedback is stale; motion was not sent.")
             actual = self._joint_positions.get(name)
             limit = self._joint_limits.get(name)
             previous = self._joint_jog_targets.get(name)
-        if actual is None or limit is None:
-            raise RuntimeError(f"No current position or limits are available for {name}.")
-        maximum_increment = 0.02 if limit["unit"] == "m" else 0.17453292519943295
-        step = min(increment, maximum_increment)
-        start = previous[1] if previous and previous[0] == source and now - previous[2] <= 0.65 else actual
-        target = min(limit["upper"], max(limit["lower"], start + direction * step))
-        jog_target = (source, target, now)
-        with self._lock:
-            self._joint_jog_targets[name] = jog_target
-        try:
+            if actual is None or limit is None:
+                raise RuntimeError(f"No current position or limits are available for {name}.")
+            maximum_increment = 0.02 if limit["unit"] == "m" else 0.17453292519943295
+            step = min(increment, maximum_increment)
+            start = previous[1] if previous and previous[0] == source and now - previous[2] <= 0.65 else actual
+            target = min(limit["upper"], max(limit["lower"], start + direction * step))
             self._publish_joint_positions({name: target}, duration=duration)
-        except Exception:
-            with self._lock:
-                if self._joint_jog_targets.get(name) == jog_target:
-                    if previous and previous[0] == source and now - previous[2] <= 0.65:
-                        self._joint_jog_targets[name] = previous
-                    else:
-                        self._joint_jog_targets.pop(name, None)
-            raise
+            self._joint_jog_targets[name] = (source, target, now)
         return {
             "joint": name,
             "position": actual,
@@ -1621,7 +1627,7 @@ class ManagerRosNode(Node):
                 raise RuntimeError("Joint feedback is stale; motion was not sent.")
             for name in positions:
                 self._joint_jog_targets.pop(name, None)
-        self._publish_joint_positions(positions, duration=duration)
+            self._publish_joint_positions(positions, duration=duration)
         return {"joints": list(positions), "duration": duration}
 
     def gripper_percent(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -1638,66 +1644,62 @@ class ManagerRosNode(Node):
                     "ignored": True,
                     "reason": "Release LB/RB before controlling a gripper.",
                 }
-            profile = self._profile
-            limits = dict(self._joint_limits)
-        if not profile:
-            raise RuntimeError("No active follower profile is selected.")
+            if not self._profile:
+                raise RuntimeError("No active follower profile is selected.")
+            limits = self._joint_limits
 
-        gripper_joint = f"gripper_{'l' if side == 'left' else 'r'}_joint1"
-        if gripper_joint in limits:
-            limit = limits[gripper_joint]
-            opened = min(limit["upper"], max(limit["lower"], 0.0))
-            closed = limit["upper"]
-            target = opened + (closed - opened) * percent / 100.0
-            with self._lock:
+            gripper_joint = f"gripper_{'l' if side == 'left' else 'r'}_joint1"
+            if gripper_joint in limits:
+                limit = limits[gripper_joint]
+                opened = min(limit["upper"], max(limit["lower"], 0.0))
+                closed = limit["upper"]
+                target = opened + (closed - opened) * percent / 100.0
                 self._joint_jog_targets.pop(gripper_joint, None)
-            self._publish_joint_positions({gripper_joint: target}, duration=0.6)
-            return {"side": side, "percent": percent, "joints": [gripper_joint], "targets": [target]}
+                self._publish_joint_positions({gripper_joint: target}, duration=0.6)
+                return {"side": side, "percent": percent, "joints": [gripper_joint], "targets": [target]}
 
-        prefix = "l" if side == "left" else "r"
-        names = [f"finger_{prefix}_joint{index}" for index in range(1, 21)]
-        if not all(name in limits for name in names):
-            raise RuntimeError(f"The active profile has no {side} hand controller.")
-        closed_targets: dict[str, float] = {}
-        for index, name in enumerate(names, start=1):
-            limit = limits[name]
-            lower, upper = limit["lower"], limit["upper"]
-            if index in {5, 9, 13, 17}:
-                closed_targets[name] = 0.0
-            elif index == 1:
-                closed_targets[name] = upper if side == "left" else lower
-            elif index == 2:
-                closed_targets[name] = upper if side == "left" else lower
-            elif index in {3, 4}:
-                closed_targets[name] = lower if side == "left" else upper
-            elif lower >= 0:
-                closed_targets[name] = upper
-            elif upper <= 0:
-                closed_targets[name] = lower
-            else:
-                closed_targets[name] = 0.0
-        targets = {name: value * percent / 100.0 for name, value in closed_targets.items()}
-        with self._lock:
+            prefix = "l" if side == "left" else "r"
+            names = [f"finger_{prefix}_joint{index}" for index in range(1, 21)]
+            if not all(name in limits for name in names):
+                raise RuntimeError(f"The active profile has no {side} hand controller.")
+            closed_targets: dict[str, float] = {}
+            for index, name in enumerate(names, start=1):
+                limit = limits[name]
+                lower, upper = limit["lower"], limit["upper"]
+                if index in {5, 9, 13, 17}:
+                    closed_targets[name] = 0.0
+                elif index == 1:
+                    closed_targets[name] = upper if side == "left" else lower
+                elif index == 2:
+                    closed_targets[name] = upper if side == "left" else lower
+                elif index in {3, 4}:
+                    closed_targets[name] = lower if side == "left" else upper
+                elif lower >= 0:
+                    closed_targets[name] = upper
+                elif upper <= 0:
+                    closed_targets[name] = lower
+                else:
+                    closed_targets[name] = 0.0
+            targets = {name: value * percent / 100.0 for name, value in closed_targets.items()}
             for name in targets:
                 self._joint_jog_targets.pop(name, None)
-        self._publish_joint_positions(targets, duration=0.8)
+            self._publish_joint_positions(targets, duration=0.8)
         return {"side": side, "percent": percent, "joints": names, "targets": list(targets.values())}
 
     def base_command(self, request: dict[str, Any]) -> dict[str, Any]:
         source = str(request.get("source", ""))
         if source not in {"browser", "gamepad", "foxglove"}:
             raise ValueError("An enabled Browser + Keyboard, Gamepad, or Foxglove lease is required for base motion.")
+        limits = {"x": 0.3, "y": 0.3, "yaw": 0.6, "lift_axis": 1.0, "head_pitch_axis": 1.0, "head_yaw_axis": 1.0}
         try:
-            x = max(-0.3, min(0.3, float(request.get("x", 0))))
-            y = max(-0.3, min(0.3, float(request.get("y", 0))))
-            yaw = max(-0.6, min(0.6, float(request.get("yaw", 0))))
-            lift_axis = max(-1.0, min(1.0, float(request.get("lift_axis", 0))))
-            head_pitch_axis = max(-1.0, min(1.0, float(request.get("head_pitch_axis", 0))))
-            head_yaw_axis = max(-1.0, min(1.0, float(request.get("head_yaw_axis", 0))))
-        except (TypeError, ValueError):
+            axes = [float(request.get(name, 0)) for name in limits]
+        except (TypeError, ValueError, OverflowError):
             raise ValueError("Base command values must be numbers.") from None
-        if not all(math.isfinite(value) for value in (x, y, yaw, lift_axis, head_pitch_axis, head_yaw_axis)):
+        if not all(map(math.isfinite, axes)):
             raise ValueError("Base command values must be finite.")
+        x, y, yaw, lift_axis, head_pitch_axis, head_yaw_axis = (
+            max(-limit, min(limit, axis)) for axis, limit in zip(axes, limits.values())
+        )
         linear_speed = math.hypot(x, y)
         if linear_speed > 0.3:
             scale = 0.3 / linear_speed
@@ -1752,21 +1754,24 @@ class ManagerRosNode(Node):
             raise ValueError("Only ROS message topics can be inspected here.")
         module = importlib.import_module(f"{parts[0]}.msg")
         message_class = getattr(module, parts[2])
-        if self._topic_subscription is not None:
-            self.destroy_subscription(self._topic_subscription)
-            self._topic_subscription = None
         with self._lock:
+            generation = self._topic_subscription_generation + 1
+
+            def callback(message: Any) -> None:
+                value = _safe_message(message)
+                with self._lock:
+                    if generation == self._topic_subscription_generation:
+                        self._last_topic_value = value
+                        self._topic_value_at = time.time()
+
+            previous = self._topic_subscription
+            self._topic_subscription = self.create_subscription(message_class, topic, callback, 10)
+            self._topic_subscription_generation = generation
             self._last_topic_value = None
             self._topic_value_at = 0.0
             self._topic_subscription_name = topic
-
-        def callback(message: Any) -> None:
-            value = _safe_message(message)
-            with self._lock:
-                self._last_topic_value = value
-                self._topic_value_at = time.time()
-
-        self._topic_subscription = self.create_subscription(message_class, topic, callback, 10)
+        if previous is not None:
+            self.destroy_subscription(previous)
         return {"topic": topic, "type": msg_type}
 
     def topic_value(self) -> dict[str, Any]:
@@ -2057,6 +2062,7 @@ class ManagerRosNode(Node):
             with self._lock:
                 if self._cartesian_generation != generation or self._owner != source:
                     raise RuntimeError("LB or RB was released while syncing; Cartesian mode was not enabled.")
+                self._require_owner(source)
                 self._cartesian_targets.pop(arm, None)
                 initial_positions = self._cartesian_seed_positions(arm)
                 gripper_hold_position = None
@@ -2064,15 +2070,11 @@ class ManagerRosNode(Node):
                     gripper_hold_position = self._joint_positions.get("gripper_l_joint1")
                     if gripper_hold_position is None:
                         raise RuntimeError("Current joint feedback is incomplete for the left gripper.")
-            if gripper_hold_position is not None:
-                self._publish_joint_positions(
-                    {"gripper_l_joint1": gripper_hold_position},
-                    duration=0.2,
-                    velocities={"gripper_l_joint1": 0.0},
-                )
-            with self._lock:
-                if self._cartesian_generation != generation or self._owner != source:
-                    raise RuntimeError("LB or RB was released while syncing; Cartesian mode was not enabled.")
+                    self._publish_joint_positions(
+                        {"gripper_l_joint1": gripper_hold_position},
+                        duration=0.2,
+                        velocities={"gripper_l_joint1": 0.0},
+                    )
                 self._cartesian_active_arm = arm
                 self._cartesian_targets[arm] = (initial_positions, time.monotonic())
                 self._cartesian_gripper_hold_position = gripper_hold_position
@@ -2080,15 +2082,14 @@ class ManagerRosNode(Node):
 
     def cartesian_release(self, request: dict[str, Any]) -> dict[str, Any]:
         source = str(request.get("source", ""))
-        active_arm = None
         with self._lock:
             if self._owner == source:
                 active_arm = self._cartesian_active_arm
                 self._cartesian_active_arm = None
                 self._cartesian_gripper_hold_position = None
                 self._cartesian_generation += 1
-        if active_arm:
-            self._hold_joints(set(self._cartesian_joint_names(active_arm)))
+                if active_arm:
+                    self._hold_joints(set(self._cartesian_joint_names(active_arm)))
         return {"released": True}
 
     def cartesian_jog(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -2165,6 +2166,7 @@ class ManagerRosNode(Node):
             "running": managed.process.poll() is None,
             "profile": managed.profile,
             "command": managed.command,
+            "started_at": managed.started_at,
             "lines": managed.logs(300),
         }
 
@@ -2179,6 +2181,7 @@ class ManagerRosNode(Node):
         if operation == "start_follower":
             return self.start_follower(request)
         if operation == "stop_follower":
+            self.stop_control()
             moveit = self._stop_process("moveit")
             follower = self._stop_process("follower")
             return {"moveit": moveit, "follower": follower}
@@ -2231,12 +2234,16 @@ class ManagerRosNode(Node):
         if operation == "camera_preview_start":
             return self.start_camera_preview()
         if operation == "camera_preview_frames":
-            return self.camera_preview_frames(request.get("since", {}))
+            return self.camera_preview_frames(
+                request.get("since", {}), live=request.get("live") is True, selected_camera=request.get("camera")
+            )
         if operation == "camera_preview_stop":
             return self.stop_camera_preview()
         if operation == "logs":
             return self.process_logs(str(request.get("role", "follower")))
         if operation == "shutdown":
+            with self._lock:
+                self._shutting_down = True
             self.stop_control()
             self.stop_camera_preview()
             for role in ("video_record", "foxglove", "leader", "moveit", "follower", "zenoh"):
@@ -2338,7 +2345,7 @@ def main() -> int:
                 request = {"id": None, "op": "invalid"}
                 node.get_logger().warning(f"Could not decode manager request: {exc}")
             if isinstance(request, dict) and request.get("op") in {
-                "state", "cartesian_sync", "cartesian_jog", "camera_preview_frames", "start_foxglove"
+                "state", "cartesian_sync", "cartesian_jog", "camera_preview_frames", "start_foxglove", "robot_model"
             }:
                 worker = threading.Thread(target=answer_request, args=(request,), daemon=True)
                 with workers_lock:

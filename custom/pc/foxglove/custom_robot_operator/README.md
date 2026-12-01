@@ -34,12 +34,11 @@ and run the launcher again.
 
 ## Connect and load the operator layout
 
-1. Start the Foxglove bridge from the Custom Robot Manager's Foxglove page.
-2. Run `custom/pc/foxglove/scripts/connect_foxglove.sh <robot-ip>` in a
-   terminal on the control PC. The manager page provides a copyable command
-   with its current robot address. The command handles extension setup before
-   opening `ws://<robot-ip>:8765`; a browser button cannot install software on
-   the PC that runs Foxglove Desktop.
+1. Start the Foxglove bridge from **Remote Ops** in AI Worker Console.
+2. Under **Control PC setup**, choose **Copy setup command** and run it in a
+   terminal on the control PC. The command sets up the extension and opens
+   `ws://<robot-ip>:8765`. On subsequent visits, use **Open Foxglove Desktop**
+   to open the connection directly.
 3. For the first setup on this PC, import
    `custom/robot/manager/static/foxglove_robot_operator.json` from this Git
    checkout using Foxglove's **Layouts → Import from file** menu. Foxglove keeps
@@ -68,8 +67,8 @@ sidebar.
   select left/right Cartesian arm translation. Gripper input is locked while an
   arm bumper is held and until both triggers return to release. When enabled,
   direct Ally gyro samples add mapped roll/pitch/yaw rotation while an arm is
-  selected. The panel infers the manager HTTPS URL from the Foxglove connection;
-  if needed, open that URL once on the PC to trust the manager's local certificate.
+  selected. The panel infers the console HTTPS URL from the Foxglove connection.
+  If needed, open that URL on the PC to trust the robot's certificate.
 - The panel reads the active profile and live joint names to label the connected
   hands. The same layout works across the listed profiles when their standard
   ROS topics are active. MoveIt Cartesian jogging is supported for SG2 and the
@@ -82,12 +81,11 @@ sidebar.
   and LG2 leader interlock.
 
 To use direct gyro rotation, enable **Use the Ally gyro for wrist rotation** in
-the gamepad panel, run `custom/pc/ally/scripts/start_ally_gyro_bridge.sh` on the
-Ally, and turn off HHD motion input. The panel requests the manager's gyro stream
-only while LB/RB selects an arm, then closes it on release or stop. The manager
-maps the axes with the same tested roll/pitch/yaw convention as its Controls
-page. The Foxglove extension receives only gyro samples; all robot commands
-still go through the restricted manager operator topic.
+the gamepad panel, follow the [Ally gyro guide](../../ally/README.md), and turn
+off HHD motion input. The panel requests the gyro stream while LB/RB selects an
+arm and closes it on release or stop. The axes follow the same roll, pitch, and
+yaw convention as the console's **Controls** page. Robot commands use the
+console's restricted operator topic.
 
 The manager-owned Foxglove bridge exposes only the TF, joint feedback, robot
 description, merged point cloud, three camera feeds, and operator status topics

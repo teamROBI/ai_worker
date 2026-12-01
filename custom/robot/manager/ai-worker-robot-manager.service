@@ -1,0 +1,17 @@
+[Unit]
+Description=AI Worker Custom Robot Manager
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/bash "%E/ai-worker-robot-manager/run-manager"
+EnvironmentFile=-%E/ai-worker-robot-manager/manager.env
+RuntimeDirectory=ai-worker-robot-manager
+RuntimeDirectoryMode=0700
+Environment=CUSTOM_MANAGER_SERVICE_CERT=%t/ai-worker-robot-manager/manager.crt
+TimeoutStartSec=45s
+TimeoutStopSec=175s
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

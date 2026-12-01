@@ -15,6 +15,13 @@ uv sync
 
 ## Scripts
 
+### AI Worker Console
+
+Use the [Ubuntu desktop app](../manager-app/README.md) for the dashboard,
+service controls, and offline preview in one window. The same live dashboard
+is available in a browser through the [robot console service](../../robot/manager/README.md).
+The scripts below provide separate ROS tools for local operation.
+
 ### `keyboard_control_full_robot.py`
 
 All-in-one GUI controller with three tabs: **Joints** (sliders + presets), **Cartesian** (MoveIt FK/IK jog), **Base** (swerve keyboard drive).

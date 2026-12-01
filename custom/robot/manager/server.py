@@ -12,10 +12,12 @@ import mimetypes
 import os
 import platform
 import queue
+import re
 import secrets
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import struct
 import tempfile
@@ -60,6 +62,7 @@ class RosAgentClient:
         self._next_id = 0
         self._pending: dict[int, queue.Queue[dict[str, Any]]] = {}
         self._stderr: list[str] = []
+        self._closing = False
 
     def _start_locked(self) -> None:
         if self.process and self.process.poll() is None:
@@ -128,7 +131,10 @@ class RosAgentClient:
 
     def call(self, operation: str, timeout: float = 8.0, **values: Any) -> Any:
         with self._lock:
-            self._start_locked()
+            if operation != "shutdown":
+                if self._closing:
+                    raise ManagerError("The manager is shutting down.")
+                self._start_locked()
             process = self.process
             if not process or process.poll() is not None or process.stdin is None:
                 details = "\n".join(self._stderr[-8:])
@@ -182,17 +188,18 @@ class RosAgentClient:
 
     def close(self) -> None:
         with self._lock:
+            self._closing = True
             process = self.process
         if not process or process.poll() is not None:
             return
         try:
-            self.call("shutdown", timeout=18)
-        except ManagerError:
-            pass
+            self.call("shutdown", timeout=155)
+        except ManagerError as exc:
+            print(f"ROS bridge shutdown: {exc}", flush=True)
         try:
             if process.stdin:
                 process.stdin.close()
-            process.wait(timeout=18)
+            process.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             process.terminate()
             try:
@@ -431,7 +438,7 @@ class ManagerBackend:
     def _git(args: list[str]) -> str:
         try:
             result = subprocess.run(
-                ["git", "-C", str(REPO_ROOT), *args],
+                ["git", "--no-optional-locks", "-C", str(REPO_ROOT), *args],
                 capture_output=True,
                 text=True,
                 timeout=3,
@@ -615,24 +622,19 @@ class ManagerBackend:
             time.sleep(0.25)
         raise ManagerError("ai_worker did not reach the running state.")
 
-    def zenoh_state(self) -> dict[str, Any]:
-        container = self.find_zenoh_container()
+    def zenoh_state(self, container: str | None, ros_state: dict[str, Any] | None) -> dict[str, Any]:
         if container:
             state = self.container_state(container)
             return {**state, "managed_by": "docker", "required": True}
-        if self.agent.is_running():
-            try:
-                state = self.agent.call("state", timeout=5)
-                process = state.get("processes", {}).get("zenoh", {})
-                return {
-                    "exists": True,
-                    "running": bool(process.get("running")),
-                    "name": "zenohd in ai_worker",
-                    "managed_by": "manager",
-                    "required": True,
-                }
-            except ManagerError:
-                pass
+        if ros_state is not None:
+            process = ros_state.get("processes", {}).get("zenoh", {})
+            return {
+                "exists": True,
+                "running": bool(process.get("running")),
+                "name": "zenohd in ai_worker",
+                "managed_by": "manager",
+                "required": True,
+            }
         return {"exists": False, "running": False, "name": "Zenoh daemon", "required": True}
 
     def ensure_zenoh(self) -> dict[str, Any]:
@@ -651,7 +653,6 @@ class ManagerBackend:
     def status(self) -> dict[str, Any]:
         worker = self.container_state(AI_WORKER)
         zenoh_container = self.find_zenoh_container()
-        zenoh = self.zenoh_state()
         ros_state: dict[str, Any] | None = None
         agent_error: str | None = None
         if worker["running"]:
@@ -661,7 +662,7 @@ class ManagerBackend:
                 agent_error = str(exc)
         return {
             "ai_worker": worker,
-            "zenoh": zenoh,
+            "zenoh": self.zenoh_state(zenoh_container, ros_state),
             "zenoh_container": zenoh_container,
             "ros": ros_state,
             "ros_agent_running": self.agent.is_running(),
@@ -741,8 +742,14 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
     def backend(self) -> ManagerBackend:
         return self.server.backend  # type: ignore[attr-defined]
 
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+            self.close_connection = True
+
     def log_message(self, fmt: str, *args: Any) -> None:
-        if self.path.startswith("/api/camera-preview"):
+        if self.path.startswith(("/api/camera-preview", "/api/health")):
             return
         print(f"[custom-manager] {self.address_string()} {fmt % args}", flush=True)
 
@@ -871,9 +878,13 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
         path = parsed.path
         if path == "/":
             return self._static("index.html", "text/html; charset=utf-8")
+        if path == "/api/health":
+            return self._json(200, {"service": "ai-worker-custom-manager", "version": MANAGER_VERSION})
         if path.startswith("/static/"):
             relative = path.removeprefix("/static/")
-            if relative not in {"app.js", "style.css", "robot_viewer.js"}:
+            if relative == "console.svg":
+                return self._static(relative, "image/svg+xml")
+            if relative not in {"app.js", "style.css", "robot_viewer.js", "layout.js", "mobile.css"}:
                 return self._error(404, "File not found.")
             mime = "text/javascript; charset=utf-8" if relative.endswith(".js") else "text/css; charset=utf-8"
             return self._static(relative, mime)
@@ -914,7 +925,13 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
                     since = {}
                 if not isinstance(since, dict):
                     since = {}
-                return self._json(200, self.backend.agent.call("camera_preview_frames", timeout=5, since=since))
+                camera = query.get("camera", [""])[0]
+                if camera and camera not in {"left", "head", "right"}:
+                    return self._error(400, "Unknown preview camera.")
+                live = query.get("live") == ["1"]
+                return self._json(200, self.backend.agent.call(
+                    "camera_preview_frames", timeout=5, since=since, live=live, camera=camera or None
+                ))
             if path == "/api/logs":
                 query = urllib.parse.parse_qs(parsed.query)
                 role = query.get("role", ["follower"])[0]
@@ -931,6 +948,13 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
+        origin = self.headers.get("Origin")
+        host = self.headers.get("Host")
+        request_origin = f"https://{host.lower()}".removesuffix(":443") if host else None
+        if self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"} or (
+            origin is not None and origin.lower().removesuffix(":443") != request_origin
+        ):
+            return self._error(403, "Open the manager directly to submit commands.")
         try:
             values = self._body()
         except ManagerError as exc:
@@ -1060,7 +1084,7 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
             cameras = values.get("cameras", ["head", "left", "right"])
             return self.backend.agent.call("start_video", timeout=5, name=name, cameras=cameras)
         if path == "/api/record/stop":
-            return self.backend.agent.call("stop_video", timeout=20)
+            return self.backend.agent.call("stop_video", timeout=36)
         if path == "/api/camera-preview/start":
             return self.backend.agent.call("camera_preview_start", timeout=5)
         if path == "/api/camera-preview/stop":
@@ -1108,42 +1132,39 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
             path = _safe_recording_path(relative)
             if not path.is_file() or path.suffix.lower() != ".mp4":
                 return self._error(404, "Video file not found.")
-            size = path.stat().st_size
-            range_header = self.headers.get("Range")
-            start = 0
-            end = size - 1
-            status = 200
-            if range_header and range_header.startswith("bytes="):
-                first, _, last = range_header[6:].partition("-")
-                if "," in range_header or size == 0:
+            stream = path.open("rb")
+        except (OSError, ValueError, ManagerError) as exc:
+            return self._error(400, str(exc))
+        with stream:
+            size = os.fstat(stream.fileno()).st_size
+            start, end = 0, size - 1
+            range_header = self.headers.get("Range", "")
+            partial = range_header.startswith("bytes=")
+            if partial:
+                match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", range_header)
+                if match and any(match.groups()):
+                    first, last = match.groups()
+                    if first:
+                        start = int(first)
+                        end = min(int(last), end) if last else end
+                    else:
+                        start = max(0, size - int(last))
+                if match is None or not any(match.groups()) or start > end:
                     self.send_response(416)
                     self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                if first:
-                    start = int(first)
-                    end = min(int(last), size - 1) if last else size - 1
-                else:
-                    suffix_size = int(last)
-                    if suffix_size <= 0:
-                        raise ValueError("Invalid video byte range.")
-                    start = max(0, size - suffix_size)
-                if start >= size or start > end:
-                    self.send_response(416)
-                    self.send_header("Content-Range", f"bytes */{size}")
-                    self.end_headers()
-                    return
-                status = 206
-            length = max(0, end - start + 1)
-            self.send_response(status)
+            length = end - start + 1
+            self.send_response(206 if partial else 200)
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(length))
-            if status == 206:
+            if partial:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.send_header("Cache-Control", "private, max-age=0")
             self.end_headers()
-            with path.open("rb") as stream:
+            try:
                 stream.seek(start)
                 remaining = length
                 while remaining:
@@ -1152,8 +1173,8 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (OSError, ValueError, ManagerError) as exc:
-            return self._error(400, str(exc))
+            except OSError:
+                self.close_connection = True
 
 
 class ManagerHTTPServer(http.server.ThreadingHTTPServer):
@@ -1174,6 +1195,15 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _notify_systemd_ready() -> None:
+    address = os.environ.get("NOTIFY_SOCKET")
+    if address:
+        if address.startswith("@"):
+            address = "\0" + address[1:]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifier:
+            notifier.sendto(b"READY=1", address)
+
+
 def main() -> int:
     args = parse_args()
     cert = Path(args.cert)
@@ -1181,26 +1211,26 @@ def main() -> int:
     if not cert.is_file() or not key.is_file():
         raise SystemExit("TLS certificate and key are required; use custom/robot/scripts/run_custom_manager.sh.")
     server = ManagerHTTPServer((args.host, args.port))
-    import ssl
-
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certfile=str(cert), keyfile=str(key))
     server.socket = context.wrap_socket(server.socket, server_side=True)
     print(f"Custom manager listening at https://{args.host}:{args.port}", flush=True)
     print("No login is required. Use only on a trusted robot network.", flush=True)
-    print("Press Ctrl-C to stop the manager and its managed ROS processes.", flush=True)
+    if not os.environ.get("NOTIFY_SOCKET"):
+        print("Press Ctrl-C to stop the manager and its managed ROS processes.", flush=True)
 
     def stop_server(_signum: int, _frame: Any) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGTERM, stop_server)
     try:
+        _notify_systemd_ready()
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         pass
     finally:
-        server.backend.shutdown()
         server.server_close()
+        server.backend.shutdown()
     return 0
 
 

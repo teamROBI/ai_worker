@@ -1,5 +1,7 @@
 # AI Worker 로봇 운용 및 데이터 수집 매뉴얼
 
+[AI Worker Console](../../robot/manager/README.md)의 **Video → Record**에서 카메라를 선택하고 녹화를 시작한다. **Stop and save**로 저장한 뒤 **Library**에서 여러 카메라 영상을 함께 재생할 수 있다. 콘솔 녹화는 로봇 PC에 저장된다. 아래는 별도 녹화 스크립트의 실행 방법이다.
+
 > **⚠️ ai_worker 2.0.0 이후 (Zenoh):** 로봇이 다른 PC에서 구동 중이면 카메라 토픽이
 > 들어오지 않습니다. RMW가 `rmw_zenoh_cpp`로 바뀌었고, 호스트마다 별도의 zenoh 라우터가
 > 뜨는데 서로 연결되지 않기 때문입니다. 토픽 이름이나 QoS 문제가 아닙니다.
@@ -44,14 +46,16 @@
 | 항목 | 값 |
 |------|-----|
 | SSID | `AIWORKER1016_5G` 또는 `AIWORKER1016` |
-| 비밀번호 | `AIWORKER1016_5G` 또는 `AIWORKER1016` |
+| 접속 정보 | 로봇 관리자에게 확인 |
 
 > 가능하면 5G 대역 사용 권장 (지연 낮음)
 
 ### SSH 접속
+
+로봇 PC의 SSH 별칭과 인증 키를 설정한 뒤 접속한다.
+
 ```bash
-ssh robotis@ffw-SNPR48A1016.local
-# 비밀번호: pica1847!
+ssh ai_worker
 ```
 
 ---

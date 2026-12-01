@@ -375,7 +375,7 @@
   }
 
   class RobotModelViewer {
-    constructor(canvas, messageElement) {
+    constructor(canvas) {
       this.canvas = canvas;
       this.gl = canvas.getContext("webgl", { antialias: true, alpha: false, preserveDrawingBuffer: true });
       if (!this.gl) throw new Error("This browser does not provide WebGL for the robot model.");
@@ -388,7 +388,6 @@
         color: this.gl.getUniformLocation(this.program, "uColor"),
         unlit: this.gl.getUniformLocation(this.program, "uUnlit"),
       };
-      this.messageElement = messageElement;
       this.robot = null;
       this.jointPositions = new Map();
       this.yaw = 0.78;
@@ -411,6 +410,7 @@
 
     bindControls() {
       this.canvas.addEventListener("pointerdown", (event) => {
+        if (!this.robot || event.button !== 0) return;
         this.drag = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
         this.canvas.setPointerCapture(event.pointerId);
       });
@@ -424,11 +424,32 @@
       });
       ["pointerup", "pointercancel", "lostpointercapture"].forEach((name) => this.canvas.addEventListener(name, () => { this.drag = null; }));
       this.canvas.addEventListener("wheel", (event) => {
+        if (!this.robot) return;
         event.preventDefault();
-        this.zoom = Math.max(0.35, Math.min(4, this.zoom * Math.exp(-event.deltaY * 0.001)));
-        this.scheduleDraw();
+        this.changeZoom(Math.exp(-event.deltaY * 0.001));
       }, { passive: false });
+      this.canvas.addEventListener("keydown", (event) => {
+        if (!this.robot || event.altKey || event.ctrlKey || event.metaKey) return;
+        const views = {
+          ArrowLeft: () => { this.yaw -= 0.09; },
+          ArrowRight: () => { this.yaw += 0.09; },
+          ArrowUp: () => { this.pitch = Math.max(-0.35, this.pitch - 0.07); },
+          ArrowDown: () => { this.pitch = Math.min(1.25, this.pitch + 0.07); },
+          "+": () => this.changeZoom(1.15),
+          "=": () => this.changeZoom(1.15),
+          "-": () => this.changeZoom(1 / 1.15),
+        };
+        if (!Object.hasOwn(views, event.key)) return;
+        event.preventDefault();
+        views[event.key]();
+        this.scheduleDraw();
+      });
       this.canvas.addEventListener("dblclick", () => this.resetView());
+    }
+
+    changeZoom(factor) {
+      this.zoom = Math.max(0.35, Math.min(4, this.zoom * factor));
+      this.scheduleDraw();
     }
 
     resize() {

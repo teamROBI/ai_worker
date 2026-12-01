@@ -1,0 +1,167 @@
+<div id="ally-robot-launcher-preview" class="viz-dotted-background">
+  <style>
+    #ally-robot-launcher-preview {
+      color-scheme: light dark;
+      --launcher-surface: light-dark(#fcfdfe, #192631);
+      --launcher-titlebar: light-dark(#eef3f6, #13202b);
+      --launcher-ink: light-dark(#192b38, #f1f6fa);
+      --launcher-secondary: light-dark(#475c6b, #afc1cf);
+      --launcher-line: light-dark(#d4dfe7, #3a4e5e);
+      --launcher-primary: light-dark(#126b92, #75d2ef);
+      --launcher-primary-ink: light-dark(#fff, #10232e);
+      --launcher-success: light-dark(#1e7451, #75d9a9);
+      --launcher-pending: light-dark(#875500, #f5c977);
+      --launcher-danger: light-dark(#a02d36, #ffadb1);
+      display: grid;
+      place-items: center;
+      padding: max(14px, 4%);
+      font: 14px/1.45 Ubuntu, system-ui, sans-serif;
+    }
+
+    #ally-robot-launcher-preview [hidden] { display: none; }
+
+    #ally-robot-launcher-preview .launcher-window {
+      width: min(100%, 422px);
+      overflow: hidden;
+      border: 1px solid var(--launcher-line);
+      border-radius: 13px;
+      background: var(--launcher-surface);
+      color: var(--launcher-ink);
+    }
+
+    #ally-robot-launcher-preview .launcher-titlebar,
+    #ally-robot-launcher-preview .launcher-status,
+    #ally-robot-launcher-preview .launcher-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #ally-robot-launcher-preview .launcher-titlebar {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--launcher-line);
+      background: var(--launcher-titlebar);
+      font-weight: 600;
+    }
+
+    #ally-robot-launcher-preview .launcher-icon {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      color: var(--launcher-primary);
+      background: color-mix(in srgb, var(--launcher-primary) 13%, var(--launcher-surface));
+    }
+
+    #ally-robot-launcher-preview .launcher-icon svg { width: 19px; height: 19px; }
+    #ally-robot-launcher-preview .launcher-body { padding: 18px 16px; }
+    #ally-robot-launcher-preview h2 { margin: 0; font: 600 19px/1.3 Ubuntu, system-ui, sans-serif; }
+    #ally-robot-launcher-preview .launcher-subtitle { margin: 4px 0 16px; color: var(--launcher-secondary); font-size: 13px; }
+
+    #ally-robot-launcher-preview .launcher-status {
+      align-items: start;
+      min-height: 66px;
+      padding-block: 12px;
+      border-block: 1px solid var(--launcher-line);
+    }
+
+    #ally-robot-launcher-preview .launcher-dot {
+      width: 9px;
+      height: 9px;
+      margin-top: 6px;
+      flex: 0 0 9px;
+      border-radius: 50%;
+      background: var(--launcher-secondary);
+    }
+
+    #ally-robot-launcher-preview [data-phase="running"] .launcher-dot { background: var(--launcher-success); }
+    #ally-robot-launcher-preview :is([data-phase="starting"], [data-phase="stopping"]) .launcher-dot { background: var(--launcher-pending); }
+    #ally-robot-launcher-preview .launcher-state { display: block; font-weight: 600; }
+    #ally-robot-launcher-preview .launcher-detail { margin: 2px 0 0; color: var(--launcher-secondary); }
+    #ally-robot-launcher-preview .launcher-actions { flex-wrap: wrap; margin-top: 16px; }
+
+    #ally-robot-launcher-preview button {
+      min-height: 44px;
+      padding: 7px 12px;
+      border: 1px solid var(--launcher-line);
+      border-radius: 7px;
+      background: var(--launcher-surface);
+      color: var(--launcher-ink);
+      font: inherit;
+      font-weight: 600;
+    }
+
+    #ally-robot-launcher-preview .launcher-primary {
+      border-color: var(--launcher-primary);
+      background: var(--launcher-primary);
+      color: var(--launcher-primary-ink);
+    }
+
+    #ally-robot-launcher-preview .launcher-stop { color: var(--launcher-danger); }
+    #ally-robot-launcher-preview button:focus-visible { outline: 2px solid var(--launcher-primary); outline-offset: 2px; }
+  </style>
+  <section class="launcher-window" data-phase="stopped" aria-label="Robot Manager launcher">
+    <header class="launcher-titlebar">
+      <span class="launcher-icon" aria-hidden="true"><i data-lucide="bot"></i></span>
+      <span>Robot Manager</span>
+    </header>
+    <div class="launcher-body">
+      <h2>AI Worker</h2>
+      <p class="launcher-subtitle">192.168.6.2</p>
+      <div class="launcher-status" role="status">
+        <span class="launcher-dot" aria-hidden="true"></span>
+        <div>
+          <span class="launcher-state">Manager stopped</span>
+          <p class="launcher-detail">Robot PC is reachable.</p>
+        </div>
+      </div>
+      <div class="launcher-actions" aria-label="Manager actions">
+        <button type="button" class="launcher-primary" data-action="start">Start and open</button>
+        <button type="button" class="launcher-primary" data-action="open" hidden>Open manager</button>
+        <button type="button" class="launcher-stop" data-action="confirm" hidden>Stop manager</button>
+        <button type="button" data-action="cancel" hidden>Cancel</button>
+        <button type="button" class="launcher-stop" data-action="stop" hidden>Stop manager</button>
+      </div>
+    </div>
+  </section>
+  <script>
+    (() => {
+      const preview = document.getElementById("ally-robot-launcher-preview");
+      if (!preview) return;
+      const launcher = preview.querySelector(".launcher-window");
+      const status = preview.querySelector(".launcher-state");
+      const detail = preview.querySelector(".launcher-detail");
+      const buttons = Object.fromEntries(Array.from(preview.querySelectorAll("[data-action]"), (button) => [button.dataset.action, button]));
+      const phases = {
+        stopped: ["Manager stopped", "Robot PC is reachable.", ["start"]],
+        starting: ["Starting manager…", "Waiting for the web dashboard.", []],
+        running: ["Manager running", "Web dashboard is ready.", ["open", "confirm"]],
+        opened: ["Manager running", "Dashboard opened in your browser.", ["open", "confirm"]],
+        confirm: ["Stop the manager?", "This also stops ROS processes started by the manager.", ["cancel", "stop"]],
+        stopping: ["Stopping manager…", "Waiting for shutdown to finish.", []],
+      };
+
+      function show(phase, focusAction) {
+        const [label, message, visible] = phases[phase];
+        launcher.dataset.phase = phase === "opened" || phase === "confirm" ? "running" : phase;
+        status.textContent = label;
+        detail.textContent = message;
+        Object.entries(buttons).forEach(([action, button]) => { button.hidden = !visible.includes(action); });
+        if (focusAction) buttons[focusAction].focus();
+      }
+
+      buttons.start.addEventListener("click", () => {
+        show("starting");
+        window.setTimeout(() => show("opened", "open"), 900);
+      });
+      buttons.open.addEventListener("click", () => show("opened"));
+      buttons.confirm.addEventListener("click", () => show("confirm", "cancel"));
+      buttons.cancel.addEventListener("click", () => show("running", "confirm"));
+      buttons.stop.addEventListener("click", () => {
+        show("stopping");
+        window.setTimeout(() => show("stopped", "start"), 700);
+      });
+    })();
+  </script>
+</div>

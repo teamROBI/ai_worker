@@ -33,7 +33,7 @@ type OperatorState = {
   joints: Joint[];
   cameras: Record<string, boolean>;
   lidars: Record<string, boolean>;
-  batteries: Record<string, { percentage: number | null; charge_status: string | null; fresh: boolean }>;
+  batteries: Record<string, { percentage: number | null; fresh: boolean }>;
 };
 
 type OperatorResult = { request_id?: string | null; ok: boolean; result?: unknown; error?: string | null };
@@ -1117,10 +1117,8 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
             <div className="cro-health">
               {(["left", "right"] as const).map((side) => {
                 const battery = robotState?.batteries[side];
-                const chargeStatus = battery?.charge_status?.trim();
-                const knownChargeStatus = chargeStatus && chargeStatus.toLowerCase() !== "unknown" ? chargeStatus : null;
                 const batteryText = battery?.percentage !== null && battery?.percentage !== undefined
-                  ? `${Math.round(battery.percentage * 100)}%${knownChargeStatus ? ` · ${knownChargeStatus}` : ""}`
+                  ? `${Math.round(battery.percentage * 100)}%`
                   : "—";
                 return <div className="cro-health-item" key={side}><span>{side === "left" ? "Left battery" : "Right battery"}</span><b>{batteryText}</b></div>;
               })}
