@@ -85,7 +85,7 @@ class CameraRecorderNode(Node):
                 self._frames[cam] = frame
             with self._writers_lock:
                 if cam in self._record_writers:
-                    record_frame = np.ascontiguousarray(np.rot90(frame, k=3)) if cam in {"left", "right"} else frame
+                    record_frame = np.ascontiguousarray(np.rot90(frame, k=1)) if cam in {"left", "right"} else frame
                     self._record_writers[cam].write(record_frame.tobytes())
                     self._record_counts[cam] += 1
                     if cam not in self._frame_dims:
