@@ -92,11 +92,14 @@ browser gamepad support.
   being saved. Playback groups the camera files into one recording with shared
   play/pause and seek controls; old landscape wrist clips rotate at playback.
   Newly recorded wrist clips are saved in portrait orientation.
-- The Git checkout includes the operator layout for SG2-left / SH5-right at
-  `custom/robot/manager/static/foxglove_sg2_left_sh5_right.json`. Import that
-  local file once on each Foxglove PC; Foxglove retains the layout locally.
-  Install the desktop extension in `custom/pc/foxglove/custom_robot_operator`
-  before importing the JSON layout. It arranges the larger live URDF and lidar
+- The Git checkout includes a profile-neutral operator layout at
+  `custom/robot/manager/static/foxglove_robot_operator.json`. It follows the
+  active `/robot_description` and `/joint_states`, so the same layout works for
+  SG2, SH5, and mixed SG2-left / SH5-right when their sensor topics are present.
+  Import that local file once on each Foxglove PC; Foxglove retains the layout
+  locally. Install the desktop extension in
+  `custom/pc/foxglove/custom_robot_operator` before importing the JSON layout.
+  It arranges the larger live URDF and lidar
   point cloud beside left wrist, head, and right wrist camera views, with the
   operator panel below. The panel shows feedback and sensor health, bounded
   joints and gripper controls, local named poses, keyboard base control, and

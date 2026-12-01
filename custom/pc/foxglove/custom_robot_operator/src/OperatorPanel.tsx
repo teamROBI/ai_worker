@@ -140,6 +140,23 @@ function groupJoints(joints: Joint[], names: string[]): Joint[] {
   return names.map((name) => available.get(name)).filter((joint): joint is Joint => joint !== undefined);
 }
 
+function profileLabel(profile: string | null): string {
+  switch (profile) {
+    case "sg2": return "SG2";
+    case "sh5": return "SH5";
+    case "sg2l_sh5r": return "SG2 left · SH5 right";
+    default: return profile || "Waiting for robot profile";
+  }
+}
+
+function handLabel(side: "left" | "right", joints: Joint[]): string {
+  const prefix = side === "left" ? "l" : "r";
+  const sideName = side === "left" ? "Left" : "Right";
+  if (joints.some((joint) => joint.name === `gripper_${prefix}_joint1`)) return `${sideName} · 2F gripper`;
+  if (joints.some((joint) => joint.name === `finger_${prefix}_joint1`)) return `${sideName} · SH5 hand`;
+  return `${sideName} · hand unavailable`;
+}
+
 function jointGroups(joints: Joint[]): Array<{ title: string; joints: Joint[] }> {
   return [
     { title: "Left arm", joints: groupJoints(joints, Array.from({ length: 7 }, (_, i) => `arm_l_joint${i + 1}`)) },
@@ -752,8 +769,9 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
   }, [closeGyroStream, fire, layoutName, openGyroStream, request, stopRobotControl]);
 
   const readyForEnable = Boolean(robotState?.follower_running && !robotState.leader_running && robotState.joint_feedback_fresh);
+  const cartesianSupported = robotState?.profile === "sg2" || robotState?.profile === "sg2l_sh5r";
   const live = Boolean(feedAt && Date.now() - feedAt < FEEDBACK_TIMEOUT_MS);
-  const profile = robotState?.profile || "Waiting for robot profile";
+  const profile = profileLabel(robotState?.profile ?? null);
   const groups = jointGroups(robotState?.joints ?? []);
   const sensorHealthItems: Array<[string, boolean | undefined]> = [
     ["Left wrist camera", robotState?.cameras.left],
@@ -945,7 +963,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
             <div className="cro-grippers">
               {(["left", "right"] as const).map((side) => (
                 <div className="cro-gripper" key={side}>
-                  <label><span>{side === "left" ? "Left · 2F gripper" : "Right · SH5 hand"}</span><b>{grippers[side]}%</b></label>
+                  <label><span>{handLabel(side, robotState?.joints ?? [])}</span><b>{grippers[side]}%</b></label>
                   <input type="range" min="0" max="100" step="1" value={grippers[side]} disabled={controlDisabled || !gripperAvailable(side)} onChange={(event) => setGrippers((current) => ({ ...current, [side]: Number(event.target.value) }))} />
                   <div className="cro-gripper-actions"><span className="cro-muted">Open ← → Close</span><button disabled={controlDisabled || !gripperAvailable(side)} onClick={() => void setGripper(side)}>Set position</button></div>
                 </div>
@@ -1008,7 +1026,8 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
               <div className="cro-help-item"><b>Cartesian arm</b><br />Hold LB for left or RB for right · Left stick: X/Y · Right Y: Z</div>
               <div className="cro-help-item"><b>MoveIt</b><br />{robotState?.cartesian_ready ? "IK services ready" : robotState?.cartesian_status ?? "Waiting for robot state"}</div>
             </div>
-            {!robotState?.cartesian_ready && <div className="cro-toolbar" style={{ marginTop: 8 }}><button disabled={busy || armed || !robotState?.follower_running || robotState.leader_running || !live} onClick={() => void startMoveIt()}>{busy ? "Starting…" : "Start MoveIt"}</button><span className="cro-muted">Start the follower first; stop LG2 before MoveIt.</span></div>}
+            {cartesianSupported && !robotState?.cartesian_ready && <div className="cro-toolbar" style={{ marginTop: 8 }}><button disabled={busy || armed || !robotState?.follower_running || robotState.leader_running || !live} onClick={() => void startMoveIt()}>{busy ? "Starting…" : "Start MoveIt"}</button><span className="cro-muted">Start the follower first; stop LG2 before MoveIt.</span></div>}
+            {!cartesianSupported && robotState?.profile && <div className="cro-note">MoveIt Cartesian arm jogging is not configured for SH5-only. Switch to Browser + Keyboard mode for bounded direct joint targets.</div>}
             <div className="cro-raw">{padSnapshot ? `${padSnapshot.mapping} · LX ${padSnapshot.leftX.toFixed(2)} · LY ${padSnapshot.leftY.toFixed(2)} · RX ${padSnapshot.rightX.toFixed(2)} · RY ${padSnapshot.rightY.toFixed(2)} · LB ${padSnapshot.lb ? "held" : "up"} · RB ${padSnapshot.rb ? "held" : "up"} · LT ${Math.round(padSnapshot.lt * 100)}% · RT ${Math.round(padSnapshot.rt * 100)}%` : "Raw gamepad axes and buttons appear when a controller is connected."}</div>
             <div className="cro-gyro-box">
               <div className="cro-gyro-head">

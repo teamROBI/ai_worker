@@ -1,7 +1,7 @@
 # Custom Robot Operator for Foxglove
 
 This local Foxglove extension adds the operator panel used by
-`custom/robot/manager/static/foxglove_sg2_left_sh5_right.json`. It is installed
+`custom/robot/manager/static/foxglove_robot_operator.json`. It is installed
 on the desktop PC running Foxglove, not in the `ai_worker` container.
 
 ## Install on the PC
@@ -25,10 +25,12 @@ that PC.
 2. Click **Connect Foxglove Desktop** in the manager; it opens Foxglove with the
    robot's `ws://<robot-ip>:8765` connection filled in.
 3. For the first setup on this PC, import
-   `custom/robot/manager/static/foxglove_sg2_left_sh5_right.json` from this Git
+   `custom/robot/manager/static/foxglove_robot_operator.json` from this Git
    checkout using Foxglove's **Layouts → Import from file** menu. Foxglove keeps
    the imported layout locally, so this step is only needed again when the
-   layout changes.
+   layout changes. This same layout follows the active robot description and
+   uses the active profile's joint feedback; separate SG2, SH5, and mixed-profile
+   layout files are not needed when those ROS topics stay the same.
 
 Install the extension before importing the layout so Foxglove can resolve its
 `Custom Robot Operator` panel. The layout puts the live robot model and point
@@ -52,6 +54,11 @@ sidebar.
   direct Ally gyro samples add mapped roll/pitch/yaw rotation while an arm is
   selected. The panel infers the manager HTTPS URL from the Foxglove connection;
   if needed, open that URL once on the PC to trust the manager's local certificate.
+- The panel reads the active profile and live joint names to label the connected
+  hands. The same layout works across the listed profiles when their standard
+  ROS topics are active. MoveIt Cartesian jogging is supported for SG2 and the
+  mixed SG2-left / SH5-right profile; on SH5-only, use Browser + Keyboard mode
+  for bounded direct joint targets.
 - Motion control must be explicitly enabled. The panel disarms on focus loss,
   controller disconnect, loss of state messages, or manual stop. Robot-side
   control is still subject to the manager's 1.5-second lease, fresh joint
