@@ -103,8 +103,11 @@ browser gamepad support.
   installs or refreshes the extension when required, then opens the robot
   connection. It supports `~/projects/ai_worker` and `~/ai_worker`. A manager
   page button can open Foxglove, but the browser cannot install extensions on
-  that separate PC. Local extensions require Foxglove Desktop and a developer
-  seat. See `custom/pc/foxglove/custom_robot_operator/README.md` for details.
+  that separate PC. The launcher also installs the official Foxglove Desktop
+  `.deb` on Ubuntu/Debian if it is missing; `sudo` may ask for the PC user's
+  password. Other systems need a manual Desktop install. Local extensions
+  require a developer seat. See
+  `custom/pc/foxglove/custom_robot_operator/README.md` for details.
   It arranges the larger live URDF and lidar
   point cloud beside left wrist, head, and right wrist camera views, with the
   operator panel below. The panel shows feedback and sensor health, bounded

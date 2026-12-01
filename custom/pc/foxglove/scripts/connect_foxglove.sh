@@ -9,6 +9,66 @@ die() {
   exit 1
 }
 
+foxglove_desktop_installed() {
+  command -v foxglove-studio >/dev/null 2>&1 && return 0
+
+  if command -v dpkg-query >/dev/null 2>&1; then
+    local package_status
+    package_status="$(dpkg-query -W -f='${Status}' foxglove-studio 2>/dev/null || true)"
+    [[ "$package_status" == "install ok installed" ]] && return 0
+  fi
+
+  if command -v snap >/dev/null 2>&1 && snap list foxglove-studio >/dev/null 2>&1; then
+    return 0
+  fi
+
+  local app_dir app_entry
+  for app_dir in "$HOME/.local/share/applications" /usr/local/share/applications \
+    /usr/share/applications /var/lib/snapd/desktop/applications; do
+    [[ -d "$app_dir" ]] || continue
+    app_entry="$(find "$app_dir" -maxdepth 1 -type f -iname '*foxglove*.desktop' -print -quit 2>/dev/null || true)"
+    [[ -n "$app_entry" ]] && return 0
+  done
+  return 1
+}
+
+install_foxglove_desktop() {
+  [[ -r /etc/os-release ]] || die "Foxglove Desktop is missing, and this PC's Linux distribution could not be identified. Install Foxglove Desktop from https://foxglove.dev/download, then retry."
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  case "${ID:-} ${ID_LIKE:-}" in
+    *ubuntu*|*debian*) ;;
+    *) die "Foxglove Desktop is missing. Automatic installation supports Ubuntu and Debian; install it from https://foxglove.dev/download, then retry." ;;
+  esac
+
+  command -v apt >/dev/null 2>&1 || die "Foxglove Desktop is missing, and apt is unavailable. Install it from https://foxglove.dev/download, then retry."
+  command -v dpkg >/dev/null 2>&1 || die "Foxglove Desktop is missing, and dpkg is unavailable."
+  command -v sudo >/dev/null 2>&1 || die "Foxglove Desktop is missing. Install sudo, then rerun this launcher to install the official package."
+  command -v curl >/dev/null 2>&1 || die "Foxglove Desktop is missing. Install curl, then rerun this launcher to download its official package."
+
+  case "$(dpkg --print-architecture)" in
+    amd64) foxglove_deb_arch="amd64" ;;
+    arm64) foxglove_deb_arch="arm64" ;;
+    *) die "Foxglove Desktop's automatic installer supports amd64 and arm64 Debian systems." ;;
+  esac
+
+  printf 'Foxglove Desktop is missing; installing the official Linux package. sudo may ask for your password.\n'
+  foxglove_temp_dir="$(mktemp -d)"
+  foxglove_deb="$foxglove_temp_dir/foxglove-studio-latest-linux-${foxglove_deb_arch}.deb"
+  if ! curl --fail --location --retry 3 --silent --show-error \
+    "https://get.foxglove.dev/desktop/latest/foxglove-studio-latest-linux-${foxglove_deb_arch}.deb" \
+    --output "$foxglove_deb"; then
+    rm -rf "$foxglove_temp_dir"
+    die "Could not download Foxglove Desktop from the official download server. Check this PC's internet connection, then retry."
+  fi
+  if ! sudo apt install -y "$foxglove_deb"; then
+    rm -rf "$foxglove_temp_dir"
+    die "Foxglove Desktop installation failed. Review the apt output above, then retry."
+  fi
+  rm -rf "$foxglove_temp_dir"
+  foxglove_desktop_installed || die "The Foxglove package installed, but its desktop executable was not detected."
+}
+
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 script_repo_root="$(cd -- "${script_dir}/../../../.." && pwd -P)"
 repo_root=""
@@ -31,6 +91,10 @@ robot_host="${robot_host#http://}"
 robot_host="${robot_host#https://}"
 robot_host="${robot_host%/}"
 [[ "$robot_host" =~ ^[A-Za-z0-9.-]+$ ]] || die "Pass only the robot hostname or IPv4 address, without a scheme or port."
+
+if ! foxglove_desktop_installed; then
+  install_foxglove_desktop
+fi
 
 extension_dir="$repo_root/custom/pc/foxglove/custom_robot_operator"
 node_bin_dir=""

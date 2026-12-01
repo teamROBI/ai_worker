@@ -51,10 +51,11 @@ keyboard launcher's ROS connection.
 
 For the custom robot's live model, cameras, lidar, health, joints and teleop
 view, run `custom/pc/foxglove/scripts/connect_foxglove.sh ROBOT_IP` from this
-checkout on the control PC. The launcher checks and installs the local
-extension requirements before opening Foxglove; it supports `~/projects/ai_worker`
-and `~/ai_worker`. See the [Custom Robot Operator guide](foxglove/custom_robot_operator/README.md)
-for setup details. This panel connects through the Foxglove Bridge and uses the
+checkout on the control PC. The launcher checks for Foxglove Desktop and the
+local extension requirements, installs missing requirements before opening
+Foxglove, and supports `~/projects/ai_worker` and `~/ai_worker`. See the
+[Custom Robot Operator guide](foxglove/custom_robot_operator/README.md) for
+setup details. This panel connects through the Foxglove Bridge and uses the
 custom manager's checked command path; it does not depend on Cyclo Manager.
 
 Use official ROBOTIS support for VR and navigation. The former custom VR package,

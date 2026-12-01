@@ -13,8 +13,10 @@ cd ~/projects/ai_worker   # or: cd ~/ai_worker
 custom/pc/foxglove/scripts/connect_foxglove.sh 192.168.6.2
 ```
 
-The launcher checks for Node.js 22 or newer and the locked npm dependencies.
-If Node.js is missing or too old, it installs the pinned Node.js release under
+The launcher checks for Foxglove Desktop, Node.js 22 or newer, and the locked
+npm dependencies. If Desktop is missing on Ubuntu or Debian, it downloads the
+official `.deb` and installs it with `apt`; `sudo` may ask for your password.
+If Node.js is missing or too old, it installs the pinned release under
 `~/.local/share/ai_worker/foxglove` without changing system packages. It runs
 `npm ci` only when dependencies are missing or `package-lock.json` changed. It
 builds and locally installs this extension only when it is missing or its
@@ -23,10 +25,12 @@ Foxglove connection. It supports checkouts under `~/projects/ai_worker` and
 `~/ai_worker`, and accepts the robot host as its argument or through
 `ROBOT_IP`.
 
-The first setup needs internet access to fetch Node/npm packages. Local
-extension installation also requires Foxglove Desktop and a Foxglove developer
-seat. If Foxglove was already open while the launcher installed or refreshed
-the extension, restart Foxglove and run the launcher again.
+The first setup needs internet access to fetch Foxglove Desktop (if missing),
+Node.js (if missing), and npm packages. Local extension installation also
+requires a Foxglove developer seat. On other operating systems, install
+Foxglove Desktop from <https://foxglove.dev/download>. If Foxglove was already
+open while the launcher installed or refreshed the extension, restart Foxglove
+and run the launcher again.
 
 ## Connect and load the operator layout
 
