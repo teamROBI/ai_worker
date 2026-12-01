@@ -21,7 +21,9 @@ import struct
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,9 @@ MANAGER_VERSION = "0.1.0"
 JOINT_PRESETS_FILE = REPO_ROOT / "custom/robot/manager/state/joint_presets.json"
 ALLOWED_PRESET_PROFILES = {"sg2", "sh5", "sg2l_sh5r"}
 ALLY_GYRO_BRIDGE_PORT = 26761
+INTERNET_CHECK_URL = "https://connectivitycheck.gstatic.com/generate_204"
+INTERNET_CHECK_INTERVAL = 30.0
+INTERNET_CHECK_TIMEOUT = 2.5
 
 
 class ManagerError(RuntimeError):
@@ -201,9 +206,51 @@ class RosAgentClient:
 
 
 class ManagerBackend:
+    _internet_lock = threading.Lock()
+    _internet_cache_until = 0.0
+    _internet_cache: dict[str, Any] = {
+        "connected": None,
+        "status": "Checking",
+        "detail": "Internet status has not been checked yet.",
+        "checked_at": None,
+    }
+
     def __init__(self) -> None:
         self.agent = RosAgentClient(self)
         self._lock = threading.RLock()
+
+    @classmethod
+    def _internet_status(cls) -> dict[str, Any]:
+        now = time.monotonic()
+        with cls._internet_lock:
+            if now < cls._internet_cache_until:
+                return dict(cls._internet_cache)
+
+            request = urllib.request.Request(
+                INTERNET_CHECK_URL,
+                headers={"User-Agent": "CustomRobotManager/1.0"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=INTERNET_CHECK_TIMEOUT) as response:
+                    connected = response.status == 204
+                    detail = (
+                        "Robot PC reached the internet check endpoint over HTTPS."
+                        if connected
+                        else f"Internet check endpoint returned HTTP {response.status}; expected HTTP 204."
+                    )
+            except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+                connected = False
+                reason = getattr(exc, "reason", exc)
+                detail = f"Robot PC could not reach the internet check endpoint: {reason}"
+
+            cls._internet_cache = {
+                "connected": connected,
+                "status": "Connected" if connected else "No access",
+                "detail": detail,
+                "checked_at": time.time(),
+            }
+            cls._internet_cache_until = time.monotonic() + INTERNET_CHECK_INTERVAL
+            return dict(cls._internet_cache)
 
     def joint_presets(self) -> dict[str, Any]:
         with self._lock:
@@ -479,6 +526,7 @@ class ManagerBackend:
             source_update = "Local Git comparison unavailable"
         return {
             "host": host,
+            "internet": self._internet_status(),
             "docker": docker_status,
             "containers": containers,
             "source": source,
@@ -694,6 +742,8 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
         return self.server.backend  # type: ignore[attr-defined]
 
     def log_message(self, fmt: str, *args: Any) -> None:
+        if self.path.startswith("/api/camera-preview"):
+            return
         print(f"[custom-manager] {self.address_string()} {fmt % args}", flush=True)
 
     def _json(self, status: int, data: Any) -> None:
@@ -755,6 +805,11 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, no-transform")
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
+        # Foxglove Desktop loads custom panels from its own origin. The gyro
+        # stream only returns live samples from the requesting PC's Ally bridge;
+        # it cannot issue robot commands and does not use cookies or credentials.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET")
         self.end_headers()
         last_ping = 0.0
         last_sample = 0.0
@@ -848,6 +903,18 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
                 return self._json(200, self.backend.agent.call("topics", timeout=8))
             if path == "/api/topic-value":
                 return self._json(200, self.backend.agent.call("topic_value", timeout=5))
+            if path == "/api/camera-preview":
+                query = urllib.parse.parse_qs(parsed.query)
+                raw_since = query.get("since", ["{}"])[0]
+                if len(raw_since) > 512:
+                    return self._error(400, "Camera preview cursor is too large.")
+                try:
+                    since = json.loads(raw_since)
+                except json.JSONDecodeError:
+                    since = {}
+                if not isinstance(since, dict):
+                    since = {}
+                return self._json(200, self.backend.agent.call("camera_preview_frames", timeout=5, since=since))
             if path == "/api/logs":
                 query = urllib.parse.parse_qs(parsed.query)
                 role = query.get("role", ["follower"])[0]
@@ -985,7 +1052,7 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
                 head_yaw_axis=float(values.get("head_yaw_axis", 0)),
             )
         if path == "/api/foxglove/start":
-            return self.backend.agent.call("start_foxglove", timeout=25)
+            return self.backend.agent.call("start_foxglove", timeout=240)
         if path == "/api/foxglove/stop":
             return self.backend.agent.call("stop_foxglove", timeout=12)
         if path == "/api/record/start":
@@ -994,6 +1061,10 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
             return self.backend.agent.call("start_video", timeout=5, name=name, cameras=cameras)
         if path == "/api/record/stop":
             return self.backend.agent.call("stop_video", timeout=20)
+        if path == "/api/camera-preview/start":
+            return self.backend.agent.call("camera_preview_start", timeout=5)
+        if path == "/api/camera-preview/stop":
+            return self.backend.agent.call("camera_preview_stop", timeout=5)
         if path == "/api/topics/select":
             return self.backend.agent.call("topic_subscribe", timeout=5, topic=str(values.get("topic", "")))
         raise ManagerError("Endpoint not found.")

@@ -8,6 +8,8 @@ is one implementation of each function here.
 | --- | --- |
 | GUI robot control, presets and dataset initialization | [control/README.md](control/README.md) |
 | Optional joystick/gamepad control | [joystick/README.md](joystick/README.md) |
+| ROG Ally gyro bridge for custom manager wrist control | [ally/README.md](ally/README.md) |
+| Foxglove robot operator panel | [foxglove/custom_robot_operator/README.md](foxglove/custom_robot_operator/README.md) |
 | Camera recording (PC or robot) | [shared recording guide](../shared/record/README.md) |
 | Robot Zenoh environment | `network/zenoh_robot_env.sh` |
 | Historical direct cable network notes | [network/README.md](network/README.md) |
@@ -46,6 +48,11 @@ Joystick support is a function, independent of whether the PC is a desktop or
 UMPC. Follow the [joystick guide](joystick/README.md) to install the Foxglove panel
 on the PC running Foxglove Desktop. The panel uses Cyclo Manager rather than the
 keyboard launcher's ROS connection.
+
+For the custom robot's live model, cameras, lidar, health, joints and teleop
+view, install the [Custom Robot Operator Foxglove extension](foxglove/custom_robot_operator/README.md).
+This separate panel connects through the Foxglove Bridge and uses the custom
+manager's checked command path; it does not depend on Cyclo Manager.
 
 Use official ROBOTIS support for VR and navigation. The former custom VR package,
 map/navigation tools, maps, waypoints, and VR sync helper are retained in

@@ -209,6 +209,9 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .sensor-row:last-of-type { border-bottom: 0; }
 .sensor-row strong { color: var(--text); font-size: 11px; font-weight: 600; text-align: right; }
 .dashboard-active-sensors { padding-bottom: 4px; border-bottom: 0; }
+.dashboard-internet-connected { color: var(--green) !important; }
+.dashboard-internet-unavailable { color: var(--red) !important; }
+.dashboard-internet-unknown { color: var(--muted) !important; }
 .battery-list { margin-top: 4px; }
 .battery-heading { margin: 14px 0 0; }
 .robot-health-panel { margin-top: 14px; }
@@ -343,8 +346,30 @@ input[type="range"] { width: 100%; accent-color: var(--blue); }
 .video-row-info { min-width: 0; }
 .video-row-info strong { display: block; overflow: hidden; color: #e4e9ef; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .video-row-info small { color: var(--muted); font-size: 10px; }
-.video-player-panel { margin-top: 14px; }
-video { display: block; width: 100%; max-height: 68vh; border-radius: 7px; background: black; }
+#page-recordings.active-page { display: grid; gap: 14px; }
+.video-preview-panel, .video-player-panel { min-width: 0; margin: 0; }
+.video-camera-grid { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.8fr) minmax(0, .8fr); align-items: start; gap: 12px; }
+.video-camera-tile { min-width: 0; padding: 9px; border: 1px solid #373d47; border-radius: 8px; background: #191c21; }
+.video-camera-tile.is-recording { border-color: #8d403b; box-shadow: inset 0 0 0 1px #8d403b55; }
+.camera-tile-heading { display: flex; min-height: 24px; align-items: center; gap: 8px; margin-bottom: 8px; }
+.camera-tile-heading strong { overflow: hidden; color: #e5eaf0; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.camera-tile-heading small { margin-left: auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.recording-indicator { padding: 2px 6px; border: 1px solid #923d37; border-radius: 999px; background: #44201e; color: #ff9389; font-size: 9px; font-weight: 800; letter-spacing: .06em; }
+.camera-view { position: relative; width: 100%; overflow: hidden; border: 1px solid #303640; border-radius: 5px; background: #0c0e11; }
+.camera-view.wrist-view { aspect-ratio: 3 / 4; }
+.camera-view.head-view { aspect-ratio: 16 / 9; }
+.camera-live-image, .video-playback-video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; background: #08090b; }
+.camera-live-image.rotate-live, .video-playback-video.rotate-for-portrait { inset: auto; top: 50%; left: 50%; width: 133.333%; height: 75%; transform: translate(-50%, -50%) rotate(90deg); }
+.camera-view-placeholder { position: absolute; inset: 0; display: grid; padding: 12px; place-items: center; color: #929ba8; font-size: 11px; text-align: center; }
+.video-playback-controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.video-playback-controls input[type="range"] { flex: 1; min-width: 0; }
+.video-playback-controls span { min-width: 86px; color: #b7c0cb; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; }
+
+@media (max-width: 460px) {
+  .video-camera-grid { grid-template-columns: minmax(0, 1fr); }
+  .camera-view.wrist-view { aspect-ratio: 3 / 4; max-height: 72vh; }
+  .camera-view.head-view { aspect-ratio: 16 / 9; }
+}
 
 .topic-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .topic-tools input { max-width: 360px; }
@@ -412,6 +437,12 @@ tr:last-child td { border-bottom: 0; }
   .topic-tools { align-items: stretch; flex-direction: column; }
   .topic-tools input { max-width: none; }
   .robot-viewer-stage { height: 340px; }
+  .video-camera-grid { grid-template-columns: minmax(0, .8fr) minmax(0, 1.5fr) minmax(0, .8fr); gap: 6px; }
+  .video-camera-tile { padding: 5px; }
+  .camera-tile-heading { flex-wrap: wrap; gap: 4px; }
+  .camera-tile-heading small { width: 100%; margin-left: 0; }
+  .video-playback-controls { flex-wrap: wrap; gap: 8px; }
+  .video-playback-controls input[type="range"] { order: 3; flex-basis: 100%; }
   th, td { padding: 8px 6px; }
   #page-topics th:nth-child(2), #page-topics td:nth-child(2) { display: none; }
 }

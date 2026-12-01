@@ -85,10 +85,11 @@ class CameraRecorderNode(Node):
                 self._frames[cam] = frame
             with self._writers_lock:
                 if cam in self._record_writers:
-                    self._record_writers[cam].write(frame.tobytes())
+                    record_frame = np.ascontiguousarray(np.rot90(frame, k=3)) if cam in {"left", "right"} else frame
+                    self._record_writers[cam].write(record_frame.tobytes())
                     self._record_counts[cam] += 1
                     if cam not in self._frame_dims:
-                        self._frame_dims[cam] = (frame.shape[1], frame.shape[0])  # w, h
+                        self._frame_dims[cam] = (record_frame.shape[1], record_frame.shape[0])  # w, h
         except Exception as e:
             self.get_logger().warn(f"[{cam}] decode failed: {e}")
 

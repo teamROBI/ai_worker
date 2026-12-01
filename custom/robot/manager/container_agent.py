@@ -13,9 +13,11 @@ import importlib
 import json
 import math
 import os
+import queue
 import re
 import signal
 import socket
+import shutil
 import subprocess
 import sys
 import threading
@@ -24,6 +26,7 @@ import traceback
 import xml.etree.ElementTree as ET
 from collections import deque
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from pathlib import PurePosixPath
 from typing import Any
@@ -34,14 +37,19 @@ from geometry_msgs.msg import Twist
 from rcl_interfaces.srv import GetParameters
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import BatteryState, JointState
+from sensor_msgs.msg import BatteryState, CompressedImage, JointState
 from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+try:
+    from PIL import Image as PILImage
+except ImportError:
+    PILImage = None
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MIXED_BRINGUP = REPO_ROOT / "custom/robot/scripts/bringup_sg2l_sh5r_follower.sh"
 VIDEO_RECORDER = REPO_ROOT / "custom/shared/record/record_cameras_headless.py"
+FOXGLOVE_DEB_CACHE = REPO_ROOT / "custom/robot/manager/cache/foxglove_debs"
 sys.path.insert(0, str(REPO_ROOT / "custom/pc/control"))
 try:
     from cartesian_servo_teleop import CartesianServoTeleop
@@ -101,9 +109,12 @@ COMMAND_ROUTE_LABELS = {
 }
 
 ALLOWED_PROFILES = {"sg2", "sh5", "sg2l_sh5r"}
-ALLOWED_SOURCES = {"browser", "gamepad"}
+ALLOWED_SOURCES = {"browser", "gamepad", "foxglove"}
 CONTROL_LEASE_SECONDS = 1.5
 FOXGLOVE_PORT = 8765
+FOXGLOVE_OPERATOR_COMMAND = "/custom_robot_manager/operator_command"
+FOXGLOVE_OPERATOR_STATE = "/custom_robot_manager/operator_state"
+FOXGLOVE_OPERATOR_RESULT = "/custom_robot_manager/operator_result"
 SENSOR_MESSAGE_TYPES = {
     "sensor_msgs/msg/Image",
     "sensor_msgs/msg/CompressedImage",
@@ -118,6 +129,7 @@ class ManagedProcess:
     process: subprocess.Popen[str]
     profile: str | None = None
     command: list[str] = field(default_factory=list)
+    cameras: list[str] = field(default_factory=list)
     started_at: float = field(default_factory=time.time)
     log_lines: deque[str] = field(default_factory=lambda: deque(maxlen=400))
     log_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -152,6 +164,12 @@ class ManagerRosNode(Node):
         self._robot_description = ""
         self._batteries: dict[str, dict[str, Any]] = {}
         self._battery_subscriptions: dict[str, Any] = {}
+        self._camera_preview_lock = threading.RLock()
+        self._camera_preview_subscriptions: dict[str, Any] = {}
+        self._camera_preview_frames: dict[str, dict[str, Any]] = {}
+        self._camera_preview_last_encoded: dict[str, float] = {}
+        self._camera_preview_sequence = 0
+        self._camera_preview_last_request = 0.0
         self._description_client = self.create_client(
             GetParameters,
             "/robot_state_publisher/get_parameters",
@@ -165,6 +183,32 @@ class ManagerRosNode(Node):
         self._joint_jog_targets: dict[str, tuple[str, float, float]] = {}
         self._joint_publishers: dict[str, Any] = {}
         self._base_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self._operator_state_pub = self.create_publisher(String, FOXGLOVE_OPERATOR_STATE, 10)
+        self._operator_result_pub = self.create_publisher(String, FOXGLOVE_OPERATOR_RESULT, 10)
+        self._operator_command_queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=16)
+        self._operator_services_lock = threading.Lock()
+        self._operator_services = {
+            "ai_worker_bringup": False,
+            "avatar_bringup": False,
+        }
+        self.create_subscription(
+            String,
+            FOXGLOVE_OPERATOR_COMMAND,
+            self._operator_command_cb,
+            10,
+        )
+        self._operator_worker = threading.Thread(
+            target=self._operator_command_worker,
+            name="foxglove-operator-commands",
+            daemon=True,
+        )
+        self._operator_worker.start()
+        self._operator_service_worker = threading.Thread(
+            target=self._refresh_operator_services,
+            name="foxglove-operator-service-status",
+            daemon=True,
+        )
+        self._operator_service_worker.start()
         self._cartesian = None
         self._cartesian_lock = threading.RLock()
         self._cartesian_active_arm: str | None = None
@@ -206,6 +250,286 @@ class ManagerRosNode(Node):
         self.create_timer(0.01, self._head_timer_cb)
         self.create_timer(0.1, self._watchdog_cb)
         self.create_timer(1.0, self._description_parameter_cb)
+        self.create_timer(1.0, self._expire_camera_preview)
+        self.create_timer(0.5, self._publish_operator_state)
+        for battery_topic in BATTERY_TOPICS.values():
+            self._ensure_battery_subscription(battery_topic)
+
+    def _publish_operator_result(self, request_id: Any, result: Any = None, error: str | None = None) -> None:
+        message = String()
+        message.data = json.dumps(
+            {"request_id": request_id, "ok": error is None, "result": result, "error": error},
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        self._operator_result_pub.publish(message)
+
+    def _operator_command_cb(self, message: String) -> None:
+        if len(message.data) > 8192:
+            self._publish_operator_result(None, error="Operator command is too large.")
+            return
+        try:
+            request = json.loads(message.data)
+        except json.JSONDecodeError:
+            self._publish_operator_result(None, error="Operator command is not valid JSON.")
+            return
+        if not isinstance(request, dict):
+            self._publish_operator_result(None, error="Operator command must be a JSON object.")
+            return
+
+        request_id = request.get("request_id")
+        if request_id is not None and (not isinstance(request_id, str) or len(request_id) > 64):
+            self._publish_operator_result(None, error="Operator request ID is invalid.")
+            return
+        operation = request.get("op")
+        allowed = {
+            "enable_control", "heartbeat", "stop_control", "start_moveit", "jog_joint",
+            "command_joints", "gripper", "base", "cartesian_sync",
+            "cartesian_jog", "cartesian_release",
+        }
+        if operation not in allowed:
+            self._publish_operator_result(request_id, error="Operator command is not supported.")
+            return
+
+        # Foxglove clients cannot choose another manager source or reach general
+        # ROS publishers: every request is forced through the foxglove lease.
+        request["source"] = "foxglove"
+        if operation in {"base", "heartbeat", "stop_control"}:
+            try:
+                result = self.dispatch_request(request)
+                if request_id is not None:
+                    self._publish_operator_result(request_id, result=result)
+            except Exception as exc:
+                if request_id is not None:
+                    self._publish_operator_result(request_id, error=str(exc))
+            return
+
+        try:
+            self._operator_command_queue.put_nowait(request)
+        except queue.Full:
+            if request_id is not None:
+                self._publish_operator_result(
+                    request_id,
+                    error="Operator command queue is busy. Release the controls and try again.",
+                )
+
+    def _operator_command_worker(self) -> None:
+        while True:
+            request = self._operator_command_queue.get()
+            request_id = request.get("request_id")
+            try:
+                result = self.dispatch_request(request)
+                if request_id is not None:
+                    self._publish_operator_result(request_id, result=result)
+            except Exception as exc:
+                if request_id is not None:
+                    self._publish_operator_result(request_id, error=str(exc))
+            finally:
+                self._operator_command_queue.task_done()
+
+    def _refresh_operator_services(self) -> None:
+        while True:
+            follower = self._s6_service_running("ai_worker_bringup")
+            leader = self._s6_service_running("avatar_bringup")
+            with self._operator_services_lock:
+                self._operator_services = {
+                    "ai_worker_bringup": follower,
+                    "avatar_bringup": leader,
+                }
+            time.sleep(0.75)
+
+    def _publish_operator_state(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            positions = dict(self._joint_positions)
+            limits = dict(self._joint_limits)
+            joint_age = now - self._joint_state_at if self._joint_state_at else None
+            batteries = dict(self._batteries)
+            owner = self._owner if now <= self._lease_until else None
+            lease_remaining = max(0.0, self._lease_until - now) if owner else 0.0
+            profile = self._profile
+            processes = dict(self._processes)
+
+        managed_follower = processes.get("follower")
+        managed_leader = processes.get("leader")
+        follower_running = bool(managed_follower and managed_follower.process.poll() is None)
+        leader_running = bool(managed_leader and managed_leader.process.poll() is None)
+        with self._operator_services_lock:
+            official_follower = self._operator_services["ai_worker_bringup"]
+            official_leader = self._operator_services["avatar_bringup"]
+        follower_running = follower_running or official_follower
+        leader_running = leader_running or official_leader
+        if official_follower and not profile:
+            try:
+                profile = Path("/run/robot_type").read_text().strip().lower()
+            except OSError:
+                profile = None
+
+        route_health = {
+            key: self.count_subscribers(topic) > 0
+            for key, topic in COMMAND_TOPICS.items()
+        }
+        joints = []
+        for name in sorted(limits):
+            if not _is_managed_joint(name):
+                continue
+            route = self._route_for_joint(name)
+            route_key = next((key for key, topic in COMMAND_TOPICS.items() if topic == route), None)
+            joints.append({
+                "name": name,
+                "position": positions.get(name),
+                "lower": limits[name]["lower"],
+                "upper": limits[name]["upper"],
+                "unit": limits[name]["unit"],
+                "available": bool(route_key and route_health.get(route_key)),
+            })
+
+        cameras = {
+            key: self.count_publishers(topic) > 0
+            for key, topic in CAMERA_TOPICS.items()
+        }
+        lidars = {
+            key: self.count_publishers(topic) > 0
+            for key, topic in LIDAR_TOPICS.items()
+        }
+        battery_state = {}
+        for side, topic in BATTERY_TOPICS.items():
+            value = batteries.get(topic)
+            battery_state[side] = {
+                "percentage": value.get("percentage") if value else None,
+                "charge_status": value.get("charge_status") if value else None,
+                "fresh": bool(value and now - value["stamp"] < 3.0),
+            }
+
+        state = {
+            "stamp": time.time(),
+            "profile": profile,
+            "follower_running": follower_running,
+            "leader_running": leader_running,
+            "joint_feedback_fresh": joint_age is not None and joint_age < 0.5,
+            "joint_feedback_age": joint_age,
+            "joint_count": len(joints),
+            "control_owner": owner,
+            "lease_remaining": lease_remaining,
+            "cartesian_ready": self._cartesian_services_ready(),
+            "cartesian_status": self._cartesian_status(),
+            "joints": joints,
+            "cameras": cameras,
+            "lidars": lidars,
+            "batteries": battery_state,
+        }
+        message = String()
+        message.data = json.dumps(state, separators=(",", ":"), allow_nan=False)
+        self._operator_state_pub.publish(message)
+
+    def start_camera_preview(self) -> dict[str, Any]:
+        with self._camera_preview_lock:
+            self._camera_preview_last_request = time.monotonic()
+            if self._camera_preview_subscriptions:
+                return {"started": True, "cameras": list(CAMERA_TOPICS)}
+
+            self._camera_preview_frames.clear()
+            self._camera_preview_last_encoded.clear()
+            qos = QoSProfile(
+                reliability=ReliabilityPolicy.BEST_EFFORT,
+                durability=DurabilityPolicy.VOLATILE,
+                history=HistoryPolicy.KEEP_LAST,
+                depth=1,
+            )
+            for camera, topic in CAMERA_TOPICS.items():
+                callback = lambda message, selected=camera: self._camera_preview_cb(message, selected)
+                self._camera_preview_subscriptions[camera] = self.create_subscription(
+                    CompressedImage, topic, callback, qos
+                )
+        return {"started": True, "cameras": list(CAMERA_TOPICS)}
+
+    def _camera_preview_cb(self, message: CompressedImage, camera: str) -> None:
+        now = time.monotonic()
+        with self._camera_preview_lock:
+            if not self._camera_preview_subscriptions:
+                return
+            if now - self._camera_preview_last_encoded.get(camera, 0.0) < 0.38:
+                return
+            self._camera_preview_last_encoded[camera] = now
+        try:
+            payload = bytes(message.data)
+        except (TypeError, ValueError):
+            return
+        if not payload:
+            return
+        try:
+            if PILImage is None:
+                raise RuntimeError("Pillow is unavailable")
+            image = PILImage.open(BytesIO(payload)).convert("RGB")
+            resampling = getattr(PILImage, "Resampling", PILImage).BILINEAR
+            image.thumbnail((640, 480), resampling)
+            preview = BytesIO()
+            image.save(preview, format="JPEG", quality=68, optimize=False)
+            payload = preview.getvalue()
+            mime_type = "image/jpeg"
+        except (OSError, ValueError, RuntimeError):
+            image_format = str(message.format).lower()
+            mime_type = "image/png" if "png" in image_format or payload.startswith(b"\x89PNG") else "image/jpeg"
+
+        with self._camera_preview_lock:
+            if not self._camera_preview_subscriptions:
+                return
+            self._camera_preview_sequence += 1
+            self._camera_preview_frames[camera] = {
+                "sequence": self._camera_preview_sequence,
+                "updated_at": time.time(),
+                "mime_type": mime_type,
+                "data": payload,
+            }
+
+    def camera_preview_frames(self, since: Any) -> dict[str, Any]:
+        if not isinstance(since, dict):
+            since = {}
+        with self._camera_preview_lock:
+            if self._camera_preview_subscriptions:
+                self._camera_preview_last_request = time.monotonic()
+            frames = dict(self._camera_preview_frames)
+            active = bool(self._camera_preview_subscriptions)
+
+        result: dict[str, Any] = {"active": active, "frames": {}}
+        for camera in CAMERA_TOPICS:
+            frame = frames.get(camera)
+            if not frame:
+                result["frames"][camera] = {"sequence": 0, "updated_at": None}
+                continue
+            latest = {
+                "sequence": frame["sequence"],
+                "updated_at": frame["updated_at"],
+                "mime_type": frame["mime_type"],
+            }
+            try:
+                last_sequence = int(since.get(camera, 0))
+            except (TypeError, ValueError):
+                last_sequence = 0
+            if frame["sequence"] > last_sequence:
+                latest["data"] = base64.b64encode(frame["data"]).decode("ascii")
+            result["frames"][camera] = latest
+        return result
+
+    def stop_camera_preview(self) -> dict[str, Any]:
+        with self._camera_preview_lock:
+            subscriptions = list(self._camera_preview_subscriptions.values())
+            self._camera_preview_subscriptions.clear()
+            self._camera_preview_frames.clear()
+            self._camera_preview_last_encoded.clear()
+            self._camera_preview_last_request = 0.0
+        for subscription in subscriptions:
+            self.destroy_subscription(subscription)
+        return {"stopped": True}
+
+    def _expire_camera_preview(self) -> None:
+        with self._camera_preview_lock:
+            expired = bool(
+                self._camera_preview_subscriptions
+                and time.monotonic() - self._camera_preview_last_request > 2.0
+            )
+        if expired:
+            self.stop_camera_preview()
 
     def _joint_state_cb(self, message: JointState) -> None:
         received = time.monotonic()
@@ -494,7 +818,7 @@ class ManagerRosNode(Node):
     def _base_timer_cb(self) -> None:
         message = Twist()
         with self._lock:
-            if self._owner not in {"browser", "gamepad"}:
+            if self._owner not in {"browser", "gamepad", "foxglove"}:
                 return
             x, y, yaw = self._base_command
             if time.monotonic() - self._base_command_at <= 0.35:
@@ -506,7 +830,7 @@ class ManagerRosNode(Node):
     def _lift_timer_cb(self) -> None:
         now = time.monotonic()
         with self._lock:
-            if self._owner != "gamepad":
+            if self._owner not in {"gamepad", "foxglove"}:
                 return
             if now - self._base_command_at > 0.35:
                 self._lift_axis = 0.0
@@ -540,7 +864,7 @@ class ManagerRosNode(Node):
     def _head_timer_cb(self) -> None:
         now = time.monotonic()
         with self._lock:
-            if self._owner != "gamepad":
+            if self._owner not in {"gamepad", "foxglove"}:
                 return
             if now - self._base_command_at > 0.35:
                 self._head_axes = (0.0, 0.0)
@@ -586,7 +910,7 @@ class ManagerRosNode(Node):
             expired = self._owner is not None and now > self._lease_until
             if not expired:
                 return
-            base_was_owned = self._owner in {"browser", "gamepad"}
+            base_was_owned = self._owner in {"browser", "gamepad", "foxglove"}
             self._owner = None
             self._cartesian_active_arm = None
             self._cartesian_generation += 1
@@ -821,6 +1145,153 @@ class ManagerRosNode(Node):
         except OSError:
             return False
 
+    @staticmethod
+    def _install_cached_foxglove_bridge() -> tuple[bool, list[str]]:
+        packages = sorted(FOXGLOVE_DEB_CACHE.glob("*.deb")) if FOXGLOVE_DEB_CACHE.is_dir() else []
+        if not packages:
+            return False, []
+
+        needed: list[Path] = []
+        logs: list[str] = []
+        for package_file in packages:
+            metadata = subprocess.run(
+                ["dpkg-deb", "--field", str(package_file), "Package", "Version"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            fields = (metadata.stdout or "").splitlines()
+            if metadata.returncode != 0 or len(fields) < 2:
+                logs.extend((metadata.stderr or "").splitlines()[-8:])
+                return False, logs
+            package_name, cached_version = fields[0].strip(), fields[1].strip()
+            installed = subprocess.run(
+                ["dpkg-query", "-W", "-f=${Version}", package_name],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            installed_version = (installed.stdout or "").strip()
+            if installed.returncode == 0 and installed_version:
+                comparison = subprocess.run(
+                    ["dpkg", "--compare-versions", installed_version, "ge", cached_version],
+                    check=False,
+                )
+                if comparison.returncode == 0:
+                    continue
+            needed.append(package_file)
+
+        if not needed:
+            return False, ["The saved Foxglove package cache has no packages missing from this container."]
+        unpacked = subprocess.run(
+            ["dpkg", "--unpack", *map(str, needed)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=100,
+        )
+        logs.extend((unpacked.stdout or "").splitlines()[-12:])
+        logs.extend((unpacked.stderr or "").splitlines()[-12:])
+        if unpacked.returncode != 0:
+            return False, logs[-20:]
+        configured = subprocess.run(
+            ["dpkg", "--configure", "-a"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=100,
+        )
+        logs.extend((configured.stdout or "").splitlines()[-12:])
+        logs.extend((configured.stderr or "").splitlines()[-12:])
+        return configured.returncode == 0, logs[-20:]
+
+    @staticmethod
+    def _install_online_and_cache_foxglove_bridge(environment: dict[str, str]) -> list[str]:
+        cache_directory = FOXGLOVE_DEB_CACHE
+        staging_directory = cache_directory.with_name("foxglove_debs_staging")
+        backup_directory = cache_directory.with_name("foxglove_debs_previous")
+        staging_directory.parent.mkdir(parents=True, exist_ok=True)
+        if staging_directory.exists():
+            shutil.rmtree(staging_directory)
+        staging_directory.mkdir(parents=True)
+        (staging_directory / "partial").mkdir()
+
+        logs: list[str] = []
+        commands = [
+            ["apt-get", "update"],
+            [
+                "apt-get",
+                "-o", f"Dir::Cache::archives={staging_directory}",
+                "--download-only", "install", "-y", "--no-install-recommends",
+                "ros-jazzy-foxglove-bridge",
+            ],
+        ]
+        for command in commands:
+            try:
+                result = subprocess.run(
+                    command,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=100,
+                    env=environment,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(
+                    "Could not download the Foxglove bridge package and dependencies. "
+                    "The ai_worker container needs internet access for the initial cache. "
+                    f"Installer error: {exc}"
+                ) from exc
+            logs.extend((result.stdout or "").splitlines()[-12:])
+            logs.extend((result.stderr or "").splitlines()[-12:])
+            if result.returncode != 0:
+                raise RuntimeError(
+                    "Could not download the Foxglove bridge package and dependencies. "
+                    "The ai_worker container needs internet access for the initial cache.\n"
+                    + "\n".join(logs[-20:])
+                )
+
+        if not list(staging_directory.glob("*.deb")):
+            raise RuntimeError("APT completed without saving the Foxglove bridge package files.")
+        if backup_directory.exists():
+            shutil.rmtree(backup_directory)
+        if cache_directory.exists():
+            cache_directory.rename(backup_directory)
+        try:
+            staging_directory.rename(cache_directory)
+        except OSError:
+            if backup_directory.exists() and not cache_directory.exists():
+                backup_directory.rename(cache_directory)
+            raise
+        if backup_directory.exists():
+            shutil.rmtree(backup_directory)
+
+        install_command = [
+            "apt-get",
+            "-o", f"Dir::Cache::archives={cache_directory}",
+            "--no-download", "install", "-y", "--no-install-recommends",
+            "ros-jazzy-foxglove-bridge",
+        ]
+        try:
+            result = subprocess.run(
+                install_command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=100,
+                env=environment,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"Could not install the downloaded Foxglove bridge package: {exc}") from exc
+        logs.extend((result.stdout or "").splitlines()[-12:])
+        logs.extend((result.stderr or "").splitlines()[-12:])
+        if result.returncode != 0:
+            raise RuntimeError(
+                "APT downloaded the Foxglove packages but could not install them.\n"
+                + "\n".join(logs[-20:])
+            )
+        return logs[-20:]
+
     def start_foxglove(self) -> dict[str, Any]:
         with self._lock:
             current = self._processes.get("foxglove")
@@ -844,21 +1315,54 @@ class ManagerRosNode(Node):
                 "role": "foxglove",
                 "port": FOXGLOVE_PORT,
             }
+        installed_now = False
         try:
             from ament_index_python.packages import get_package_prefix
 
             get_package_prefix("foxglove_bridge")
-        except (ImportError, LookupError) as exc:
-            raise RuntimeError(
-                "The foxglove_bridge ROS package is not installed in ai_worker. "
-                "Install ros-jazzy-foxglove-bridge in the container, then retry."
-            ) from exc
+        except (ImportError, LookupError):
+            install_environment = dict(os.environ)
+            install_environment["DEBIAN_FRONTEND"] = "noninteractive"
+            install_logs: list[str] = []
+            for command in (
+                ["apt-get", "update"],
+                ["apt-get", "install", "-y", "ros-jazzy-foxglove-bridge"],
+            ):
+                try:
+                    completed = subprocess.run(
+                        command,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=100,
+                        env=install_environment,
+                    )
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    raise RuntimeError(
+                        "Could not install foxglove_bridge inside ai_worker. "
+                        "Check the container's internet access and try Start Foxglove again. "
+                        f"Installer error: {exc}"
+                    ) from exc
+                install_logs.extend((completed.stdout or "").splitlines()[-12:])
+                install_logs.extend((completed.stderr or "").splitlines()[-12:])
+                if completed.returncode != 0:
+                    details = "\n".join(install_logs[-20:])
+                    raise RuntimeError(
+                        "Could not install ros-jazzy-foxglove-bridge inside ai_worker. "
+                        "Check the container's internet access and apt sources."
+                        + (f"\n{details}" if details else "")
+                    )
+            installed_now = True
 
         result = self._start_process(
             "foxglove",
             [
                 "ros2", "run", "foxglove_bridge", "foxglove_bridge",
                 "--ros-args", "-p", f"port:={FOXGLOVE_PORT}",
+                "-p", "topic_whitelist:=['^/tf$','^/tf_static$','^/joint_states$','^/robot_description$','^/scan_cloud$','^/camera_left/camera_left/color/image_rect_raw/compressed$','^/zed/zed_node/left/image_rect_color/compressed$','^/camera_right/camera_right/color/image_rect_raw/compressed$','^/custom_robot_manager/operator_state$','^/custom_robot_manager/operator_result$']",
+                "-p", "client_topic_whitelist:=['^/custom_robot_manager/operator_command$']",
+                "-p", "capabilities:=['clientPublish','connectionGraph','assets']",
+                "-p", "max_qos_depth:=1",
             ],
         )
         with self._lock:
@@ -869,7 +1373,7 @@ class ManagerRosNode(Node):
         deadline = time.monotonic() + 8.0
         while time.monotonic() < deadline:
             if self._foxglove_port_open():
-                return {**result, "port": FOXGLOVE_PORT}
+                return {**result, "port": FOXGLOVE_PORT, "installed_now": installed_now}
             exit_code = managed.process.poll()
             if exit_code is not None:
                 self._cache_process_logs(managed)
@@ -898,8 +1402,13 @@ class ManagerRosNode(Node):
             raise ValueError("Select at least one available camera.")
         command = ["python3", str(VIDEO_RECORDER), name, "--cameras", *cameras]
         result = self._start_process("video_record", command, stdin_pipe=True)
+        with self._lock:
+            managed = self._processes.get("video_record")
+            if managed and not result.get("already_running"):
+                managed.cameras = list(cameras)
+            selected_cameras = list(managed.cameras) if managed else list(cameras)
         result["name"] = name
-        result["cameras"] = cameras
+        result["cameras"] = selected_cameras
         return result
 
     def enable_control(self, source: str) -> dict[str, Any]:
@@ -920,7 +1429,7 @@ class ManagerRosNode(Node):
                 if profile in ALLOWED_PROFILES:
                     self._profile = profile
             if leader and leader.process.poll() is None:
-                raise RuntimeError("Stop the LG2 leader before using Browser + Keyboard or Gamepad motion controls.")
+                raise RuntimeError("Stop the LG2 leader before using manual motion controls.")
             if self._s6_service_running("avatar_bringup"):
                 raise RuntimeError("Stop the official LG2 leader service before enabling manual motion controls.")
             if time.monotonic() - self._joint_state_at > 0.5 or not self._joint_positions:
@@ -949,7 +1458,7 @@ class ManagerRosNode(Node):
         with self._lock:
             if source and self._owner and source != self._owner:
                 return {"stopped": False, "owner": self._owner}
-            base_was_owned = self._owner in {"browser", "gamepad"}
+            base_was_owned = self._owner in {"browser", "gamepad", "foxglove"}
             self._owner = None
             self._cartesian_active_arm = None
             self._cartesian_generation += 1
@@ -1123,7 +1632,7 @@ class ManagerRosNode(Node):
             raise ValueError("Gripper side and 0–100 percent value are required.")
         with self._lock:
             self._require_owner(source)
-            if source == "gamepad" and self._cartesian_active_arm is not None:
+            if source in {"gamepad", "foxglove"} and self._cartesian_active_arm is not None:
                 return {
                     "side": side,
                     "ignored": True,
@@ -1176,8 +1685,8 @@ class ManagerRosNode(Node):
 
     def base_command(self, request: dict[str, Any]) -> dict[str, Any]:
         source = str(request.get("source", ""))
-        if source not in {"browser", "gamepad"}:
-            raise ValueError("Only Browser + Keyboard or Gamepad can control the mobile base.")
+        if source not in {"browser", "gamepad", "foxglove"}:
+            raise ValueError("An enabled Browser + Keyboard, Gamepad, or Foxglove lease is required for base motion.")
         try:
             x = max(-0.3, min(0.3, float(request.get("x", 0))))
             y = max(-0.3, min(0.3, float(request.get("y", 0))))
@@ -1197,10 +1706,10 @@ class ManagerRosNode(Node):
         with self._lock:
             self._require_owner(source)
             self._base_command = (x, y, yaw)
-            self._lift_axis = lift_axis if source == "gamepad" else 0.0
+            self._lift_axis = lift_axis if source in {"gamepad", "foxglove"} else 0.0
             self._head_axes = (
-                head_pitch_axis if source == "gamepad" else 0.0,
-                head_yaw_axis if source == "gamepad" else 0.0,
+                head_pitch_axis if source in {"gamepad", "foxglove"} else 0.0,
+                head_yaw_axis if source in {"gamepad", "foxglove"} else 0.0,
             )
             accepted_lift_axis = self._lift_axis
             accepted_head_axes = self._head_axes
@@ -1393,6 +1902,7 @@ class ManagerRosNode(Node):
             process_state[role] = {
                 "running": running,
                 "profile": profile_name,
+                "cameras": list(managed.cameras) if role == "video_record" and managed_running and managed else [],
                 "managed_by": "manager" if managed_running else ("s6" if service_name and external_running else ("external" if role in {"moveit", "foxglove"} and external_running else None)),
                 "pid": managed.process.pid if managed_running and managed else None,
                 "started_at": managed.started_at if managed_running and managed else None,
@@ -1461,7 +1971,9 @@ class ManagerRosNode(Node):
         if len(positions) != len(names):
             raise ValueError("MoveIt returned an unexpected number of arm joints.")
         with self._lock:
-            self._require_owner("gamepad")
+            if self._owner not in {"gamepad", "foxglove"}:
+                raise RuntimeError("Cartesian arm control is not enabled for this input source.")
+            self._require_owner(self._owner)
             if self._cartesian_active_arm != arm:
                 raise RuntimeError("LB or RB was released; Cartesian arm command was canceled.")
             if self._cartesian_command_generation != self._cartesian_generation:
@@ -1527,8 +2039,8 @@ class ManagerRosNode(Node):
     def cartesian_sync(self, request: dict[str, Any]) -> dict[str, Any]:
         source = str(request.get("source", ""))
         arm = str(request.get("arm", ""))
-        if source != "gamepad":
-            raise ValueError("Cartesian arm control is available in Gamepad mode.")
+        if source not in {"gamepad", "foxglove"}:
+            raise ValueError("Cartesian arm control is available in Gamepad or Foxglove control mode.")
         if arm not in {"arm_l", "arm_r"}:
             raise ValueError("Choose the left or right arm.")
         with self._lock:
@@ -1582,8 +2094,8 @@ class ManagerRosNode(Node):
     def cartesian_jog(self, request: dict[str, Any]) -> dict[str, Any]:
         source = str(request.get("source", ""))
         arm = str(request.get("arm", ""))
-        if source != "gamepad":
-            raise ValueError("Cartesian arm control is available in Gamepad mode.")
+        if source not in {"gamepad", "foxglove"}:
+            raise ValueError("Cartesian arm control is available in Gamepad or Foxglove control mode.")
         if arm not in {"arm_l", "arm_r"}:
             raise ValueError("Choose the left or right arm.")
         deltas = {}
@@ -1716,10 +2228,17 @@ class ManagerRosNode(Node):
             return self.subscribe_topic(str(request.get("topic", "")))
         if operation == "topic_value":
             return self.topic_value()
+        if operation == "camera_preview_start":
+            return self.start_camera_preview()
+        if operation == "camera_preview_frames":
+            return self.camera_preview_frames(request.get("since", {}))
+        if operation == "camera_preview_stop":
+            return self.stop_camera_preview()
         if operation == "logs":
             return self.process_logs(str(request.get("role", "follower")))
         if operation == "shutdown":
             self.stop_control()
+            self.stop_camera_preview()
             for role in ("video_record", "foxglove", "leader", "moveit", "follower", "zenoh"):
                 with self._lock:
                     managed = self._processes.get(role)
@@ -1818,7 +2337,9 @@ def main() -> int:
             except Exception as exc:
                 request = {"id": None, "op": "invalid"}
                 node.get_logger().warning(f"Could not decode manager request: {exc}")
-            if isinstance(request, dict) and request.get("op") in {"state", "cartesian_sync", "cartesian_jog"}:
+            if isinstance(request, dict) and request.get("op") in {
+                "state", "cartesian_sync", "cartesian_jog", "camera_preview_frames", "start_foxglove"
+            }:
                 worker = threading.Thread(target=answer_request, args=(request,), daemon=True)
                 with workers_lock:
                     request_workers.add(worker)

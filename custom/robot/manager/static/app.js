@@ -43,7 +43,17 @@ const state = {
   logDisplayLines: [],
   logRefreshInFlight: false,
   jointPresets: [],
+  cameraPreviewTimer: null,
+  cameraPreviewInFlight: false,
+  cameraPreviewCursor: { left: 0, head: 0, right: 0 },
+  cameraPreviewActive: false,
+  foxgloveStarting: false,
+  playbackVideos: [],
+  playbackSyncing: false,
 };
+
+const VIDEO_CAMERA_ORDER = ["left", "head", "right"];
+const VIDEO_CAMERA_LABELS = { left: "Left wrist", head: "Head", right: "Right wrist" };
 
 const $ = (id) => document.getElementById(id);
 const number = (value, digits = 3) => Number.isFinite(value) ? Number(value).toFixed(digits) : "—";
@@ -226,6 +236,7 @@ function appendTableMessage(body, columns, message) {
 async function refreshDashboard() {
   const data = await api("/api/dashboard");
   const host = data.host || {};
+  const internet = data.internet || {};
   const memory = host.memory || {};
   const storage = host.storage || {};
   $("dashboard-host-title").textContent = host.hostname || "Robot PC";
@@ -233,6 +244,15 @@ async function refreshDashboard() {
   $("dashboard-os").textContent = host.os || "Unknown";
   $("dashboard-architecture").textContent = host.architecture || "Unknown";
   $("dashboard-cpu-model").textContent = host.cpu_model || "Unknown";
+  const internetStatus = $("dashboard-internet-status");
+  internetStatus.textContent = internet.connected === true
+    ? "Connected"
+    : (internet.connected === false ? "No access" : "Unknown");
+  internetStatus.title = internet.detail || "Internet connectivity could not be checked.";
+  internetStatus.classList.remove("dashboard-internet-connected", "dashboard-internet-unavailable", "dashboard-internet-unknown");
+  internetStatus.classList.add(internet.connected === true
+    ? "dashboard-internet-connected"
+    : (internet.connected === false ? "dashboard-internet-unavailable" : "dashboard-internet-unknown"));
   $("dashboard-docker-version").textContent = data.docker && data.docker.available
     ? (data.docker.server_version || "Available")
     : "Unavailable";
@@ -739,8 +759,8 @@ async function selectControlMode(source) {
 function updateFoxglove(process) {
   const running = Boolean(process && process.running);
   const external = Boolean(process && process.managed_by === "external");
-  setPill("foxglove-pill", external ? "Running elsewhere" : (running ? "Running" : "Stopped"), running ? "good" : "neutral");
-  $("start-foxglove").disabled = running;
+  setPill("foxglove-pill", state.foxgloveStarting ? "Checking / installing" : (external ? "Running elsewhere" : (running ? "Running" : "Stopped")), state.foxgloveStarting ? "warn" : (running ? "good" : "neutral"));
+  $("start-foxglove").disabled = running || state.foxgloveStarting;
   $("stop-foxglove").disabled = !running || external;
   const socketUrl = "ws://" + window.location.hostname + ":8765";
   $("foxglove-url").textContent = socketUrl;
@@ -753,9 +773,17 @@ function updateFoxglove(process) {
 
 function updateRecordingStatus(process) {
   const running = Boolean(process && process.running);
+  const selected = new Set(running && Array.isArray(process.cameras) ? process.cameras : []);
   setPill("recording-pill", running ? "Recording" : "Ready", running ? "bad" : "neutral");
   $("start-recording").disabled = running;
   $("stop-recording").disabled = !running;
+  VIDEO_CAMERA_ORDER.forEach((camera) => {
+    const tile = document.querySelector('.video-camera-tile[data-camera="' + camera + '"]');
+    const indicator = $("camera-" + camera + "-rec");
+    const recording = running && selected.has(camera);
+    if (tile) tile.classList.toggle("is-recording", recording);
+    if (indicator) indicator.classList.toggle("hidden", !recording);
+  });
 }
 
 function showConnection(online, message) {
@@ -1585,31 +1613,249 @@ async function refreshVideos() {
     host.append(message);
     return;
   }
+  const groups = new Map();
   videos.forEach((video) => {
+    const recording = video.recording || "Unknown recording";
+    if (!groups.has(recording)) groups.set(recording, { recording, videos: {}, size: 0, modified: 0 });
+    const group = groups.get(recording);
+    group.videos[video.camera] = video;
+    group.size += Number(video.size) || 0;
+    group.modified = Math.max(group.modified, Number(video.modified) || 0);
+  });
+  Array.from(groups.values()).sort((a, b) => b.modified - a.modified).forEach((group) => {
     const row = document.createElement("div");
     row.className = "video-row";
     const info = document.createElement("div");
     info.className = "video-row-info";
     const title = document.createElement("strong");
-    title.textContent = video.recording + " · " + video.camera;
+    title.textContent = group.recording;
     const meta = document.createElement("small");
-    meta.textContent = formatBytes(video.size) + " · " + formatDate(video.modified);
+    const cameras = VIDEO_CAMERA_ORDER.filter((camera) => group.videos[camera]).map((camera) => VIDEO_CAMERA_LABELS[camera]);
+    meta.textContent = cameras.join(" · ") + " · " + formatBytes(group.size) + " · " + formatDate(group.modified);
     info.append(title, meta);
     const button = document.createElement("button");
     button.className = "button secondary small-button";
-    button.textContent = "Play";
-    button.addEventListener("click", () => playVideo(video));
+    button.textContent = "Play all views";
+    button.addEventListener("click", () => playRecording(group));
     row.append(info, button);
     host.append(row);
   });
 }
 
-function playVideo(video) {
-  const encoded = video.path.split("/").map(encodeURIComponent).join("/");
-  $("video-title").textContent = video.recording + " · " + video.camera;
-  $("video-player").src = "/api/videos/file/" + encoded;
-  $("video-player-panel").classList.remove("hidden");
-  $("video-player-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+function formatVideoTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const minutes = Math.floor(seconds / 60);
+  const wholeSeconds = Math.floor(seconds % 60);
+  return minutes + ":" + String(wholeSeconds).padStart(2, "0");
+}
+
+function playbackMaster() {
+  return state.playbackVideos.find((video) => video.dataset.camera === "head") || state.playbackVideos[0] || null;
+}
+
+function playbackDuration() {
+  return Math.max(0, ...state.playbackVideos.map((video) => Number.isFinite(video.duration) ? video.duration : 0));
+}
+
+function updatePlaybackControls() {
+  const master = playbackMaster();
+  const duration = playbackDuration();
+  const current = master && Number.isFinite(master.currentTime) ? master.currentTime : 0;
+  const seek = $("video-playback-seek");
+  seek.max = String(duration);
+  seek.value = String(Math.min(current, duration));
+  $("video-playback-time").textContent = formatVideoTime(current) + " / " + formatVideoTime(duration);
+  $("video-play-pause").disabled = !state.playbackVideos.length;
+  $("video-play-pause").textContent = state.playbackVideos.some((video) => !video.paused) ? "Pause all" : "Play all";
+}
+
+function seekPlayback(seconds) {
+  state.playbackSyncing = true;
+  state.playbackVideos.forEach((video) => {
+    if (Number.isFinite(video.duration) && video.readyState >= 1) {
+      video.currentTime = clamp(seconds, 0, video.duration);
+    }
+  });
+  state.playbackSyncing = false;
+  updatePlaybackControls();
+}
+
+function syncPlaybackFromMaster() {
+  if (state.playbackSyncing) return;
+  const master = playbackMaster();
+  if (!master) return;
+  state.playbackSyncing = true;
+  state.playbackVideos.forEach((video) => {
+    if (video === master || video.readyState < 1 || !Number.isFinite(video.duration)) return;
+    const target = clamp(master.currentTime, 0, video.duration);
+    if (Math.abs(video.currentTime - target) > 0.25) video.currentTime = target;
+  });
+  state.playbackSyncing = false;
+  updatePlaybackControls();
+}
+
+function closePlayback() {
+  state.playbackVideos.forEach((video) => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  });
+  state.playbackVideos = [];
+  $("video-playback-grid").replaceChildren();
+  $("video-playback-panel").classList.add("hidden");
+  $("video-playback-seek").value = "0";
+  $("video-playback-seek").max = "0";
+  $("video-playback-time").textContent = "0:00 / 0:00";
+  $("video-play-pause").disabled = true;
+}
+
+function playRecording(group) {
+  closePlayback();
+  $("video-title").textContent = group.recording;
+  const host = $("video-playback-grid");
+  VIDEO_CAMERA_ORDER.forEach((camera) => {
+    const tile = document.createElement("article");
+    tile.className = "video-camera-tile";
+    const heading = document.createElement("div");
+    heading.className = "camera-tile-heading";
+    const title = document.createElement("strong");
+    title.textContent = VIDEO_CAMERA_LABELS[camera];
+    heading.append(title);
+    const view = document.createElement("div");
+    view.className = "camera-view " + (camera === "head" ? "head-view" : "wrist-view");
+    const videoFile = group.videos[camera];
+    if (!videoFile) {
+      const placeholder = document.createElement("span");
+      placeholder.className = "camera-view-placeholder";
+      placeholder.textContent = "No " + VIDEO_CAMERA_LABELS[camera].toLowerCase() + " video in this recording";
+      view.append(placeholder);
+    } else {
+      const video = document.createElement("video");
+      video.className = "video-playback-video";
+      video.dataset.camera = camera;
+      video.preload = "metadata";
+      video.playsInline = true;
+      video.muted = true;
+      video.src = "/api/videos/file/" + videoFile.path.split("/").map(encodeURIComponent).join("/");
+      video.addEventListener("loadedmetadata", () => {
+        if (camera !== "head" && video.videoWidth > video.videoHeight) video.classList.add("rotate-for-portrait");
+        updatePlaybackControls();
+      });
+      video.addEventListener("timeupdate", () => { if (video === playbackMaster()) syncPlaybackFromMaster(); });
+      video.addEventListener("ended", () => {
+        state.playbackVideos.forEach((item) => item.pause());
+        updatePlaybackControls();
+      });
+      state.playbackVideos.push(video);
+      view.append(video);
+    }
+    tile.append(heading, view);
+    host.append(tile);
+  });
+  $("video-playback-panel").classList.remove("hidden");
+  $("video-playback-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+  updatePlaybackControls();
+}
+
+async function togglePlayback() {
+  if (!state.playbackVideos.length) return;
+  if (state.playbackVideos.some((video) => !video.paused)) {
+    state.playbackVideos.forEach((video) => video.pause());
+    updatePlaybackControls();
+    return;
+  }
+  const master = playbackMaster();
+  if (master && master.ended) seekPlayback(0);
+  const time = master ? master.currentTime : 0;
+  seekPlayback(time);
+  const results = await Promise.allSettled(state.playbackVideos.map((video) => video.play()));
+  if (results.some((result) => result.status === "rejected")) {
+    state.playbackVideos.forEach((video) => video.pause());
+    toast("Could not start every camera video. Try Play all again.", true);
+  }
+  updatePlaybackControls();
+}
+
+function setCameraPreviewMessage(message, kind = "neutral") {
+  setPill("camera-preview-pill", message, kind);
+}
+
+function resetCameraPreview() {
+  state.cameraPreviewCursor = { left: 0, head: 0, right: 0 };
+  VIDEO_CAMERA_ORDER.forEach((camera) => {
+    const image = $("camera-preview-" + camera);
+    image.removeAttribute("src");
+    image.classList.add("hidden");
+    $("camera-" + camera + "-placeholder").classList.remove("hidden");
+    $("camera-" + camera + "-state").textContent = "Waiting";
+  });
+}
+
+async function pollCameraPreview() {
+  if (state.cameraPreviewInFlight || !state.cameraPreviewActive || document.hidden) return;
+  state.cameraPreviewInFlight = true;
+  try {
+    const cursor = encodeURIComponent(JSON.stringify(state.cameraPreviewCursor));
+    const data = await api("/api/camera-preview?since=" + cursor);
+    let freshCount = 0;
+    VIDEO_CAMERA_ORDER.forEach((camera) => {
+      const frame = data.frames && data.frames[camera];
+      if (!frame) return;
+      const image = $("camera-preview-" + camera);
+      const placeholder = $("camera-" + camera + "-placeholder");
+      const age = frame.updated_at ? Date.now() / 1000 - frame.updated_at : Infinity;
+      if (frame.data && Number(frame.sequence) > state.cameraPreviewCursor[camera]) {
+        image.src = "data:" + (frame.mime_type || "image/jpeg") + ";base64," + frame.data;
+        state.cameraPreviewCursor[camera] = Number(frame.sequence);
+        image.classList.remove("hidden");
+        placeholder.classList.add("hidden");
+      }
+      if (Number.isFinite(age) && age < 2) {
+        freshCount += 1;
+        $("camera-" + camera + "-state").textContent = "Live";
+      } else {
+        $("camera-" + camera + "-state").textContent = frame.updated_at ? "Stale" : "Waiting";
+      }
+    });
+    setCameraPreviewMessage(freshCount ? "Live · " + freshCount + "/3" : "Waiting for cameras", freshCount ? "good" : "warn");
+  } catch (error) {
+    setCameraPreviewMessage("Preview unavailable", "bad");
+    console.warn("Camera preview stopped:", error);
+  } finally {
+    state.cameraPreviewInFlight = false;
+  }
+}
+
+async function startCameraPreview() {
+  if (state.cameraPreviewActive) return;
+  state.cameraPreviewActive = true;
+  resetCameraPreview();
+  setCameraPreviewMessage("Connecting…", "warn");
+  try {
+    await post("/api/camera-preview/start");
+    await pollCameraPreview();
+    clearInterval(state.cameraPreviewTimer);
+    state.cameraPreviewTimer = setInterval(() => pollCameraPreview().catch(() => {}), 400);
+  } catch (error) {
+    state.cameraPreviewActive = false;
+    setCameraPreviewMessage("Preview unavailable", "bad");
+    throw error;
+  }
+}
+
+async function stopCameraPreview() {
+  clearInterval(state.cameraPreviewTimer);
+  state.cameraPreviewTimer = null;
+  if (!state.cameraPreviewActive) return;
+  state.cameraPreviewActive = false;
+  resetCameraPreview();
+  setCameraPreviewMessage("Preview off", "neutral");
+  try { await post("/api/camera-preview/stop"); }
+  catch (error) { console.warn("Could not stop camera preview subscriptions:", error); }
+}
+
+async function navigateToVideoPage() {
+  await Promise.all([refreshVideos(), startCameraPreview()]);
 }
 
 async function refreshTopics() {
@@ -1684,6 +1930,11 @@ function navigate(page) {
   $("page-" + page).classList.add("active-page");
   const title = { dashboard: "Dashboard", system: "System", control: "Controls", foxglove: "Foxglove", recordings: "Video", topics: "ROS Topics" }[page] || page;
   $("page-title").textContent = title;
+  if (page !== "recordings") {
+    stopCameraPreview().catch(() => {});
+    state.playbackVideos.forEach((video) => video.pause());
+    updatePlaybackControls();
+  }
   if (page === "system") {
     state.logLoaded = false;
     state.logRole = null;
@@ -1698,7 +1949,7 @@ function navigate(page) {
     state.logTimer = null;
   }
   if (page === "dashboard") refreshDashboard().catch((error) => toast(error.message, true));
-  if (page === "recordings") refreshVideos().catch((error) => toast(error.message, true));
+  if (page === "recordings") navigateToVideoPage().catch((error) => toast(error.message, true));
   if (page === "topics") refreshTopics().catch((error) => toast(error.message, true));
 }
 
@@ -1804,18 +2055,41 @@ function wireEvents() {
   });
   window.addEventListener("pagehide", () => {
     if (state.activeSource) stopControl(state.activeSource, "Motion controls stopped because the manager page closed.");
+    if (state.cameraPreviewActive) {
+      navigator.sendBeacon("/api/camera-preview/stop", new Blob(["{}"], { type: "application/json" }));
+    }
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && state.activeSource) {
       stopControl(state.activeSource, "Motion controls stopped because the manager tab became hidden.");
     }
+    if (document.hidden) {
+      stopCameraPreview().catch(() => {});
+    } else if ($("page-recordings").classList.contains("active-page")) {
+      startCameraPreview().catch((error) => toast(error.message, true));
+    }
   });
 
-  $("start-foxglove").addEventListener("click", () => actionButton($("start-foxglove"), async () => {
-    const result = await post("/api/foxglove/start");
-    toast(result.already_running ? "A Foxglove bridge is already listening on port 8765." : "Foxglove bridge is listening on port 8765.");
-    await refreshStatus();
-  }));
+  $("start-foxglove").addEventListener("click", async () => {
+    if (state.foxgloveStarting) return;
+    state.foxgloveStarting = true;
+    updateFoxglove(currentRos() && currentRos().processes ? currentRos().processes.foxglove : null);
+    toast("Checking Foxglove bridge in ai_worker; installing it in this container if needed.");
+    try {
+      const result = await post("/api/foxglove/start");
+      toast(result.already_running
+        ? "A Foxglove bridge is already listening on port 8765."
+        : (result.installed_now
+          ? "Foxglove bridge was installed in ai_worker and is listening on port 8765."
+          : "Foxglove bridge is listening on port 8765."));
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.foxgloveStarting = false;
+      await refreshStatus().catch((error) => console.warn(error));
+      updateFoxglove(currentRos() && currentRos().processes ? currentRos().processes.foxglove : null);
+    }
+  });
   $("stop-foxglove").addEventListener("click", () => actionButton($("stop-foxglove"), async () => { await post("/api/foxglove/stop"); toast("Foxglove bridge stopped."); await refreshStatus(); }));
   $("copy-foxglove").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("foxglove-url").textContent); toast("Connection address copied."); }
@@ -1824,12 +2098,9 @@ function wireEvents() {
   $("start-recording").addEventListener("click", () => actionButton($("start-recording"), startRecording));
   $("stop-recording").addEventListener("click", () => actionButton($("stop-recording"), stopRecording));
   $("refresh-videos").addEventListener("click", () => refreshVideos().catch((error) => toast(error.message, true)));
-  $("close-video").addEventListener("click", () => {
-    $("video-player").pause();
-    $("video-player").removeAttribute("src");
-    $("video-player").load();
-    $("video-player-panel").classList.add("hidden");
-  });
+  $("close-video").addEventListener("click", closePlayback);
+  $("video-play-pause").addEventListener("click", () => togglePlayback().catch((error) => toast(error.message, true)));
+  $("video-playback-seek").addEventListener("input", () => seekPlayback(Number($("video-playback-seek").value)));
   $("refresh-topics").addEventListener("click", () => refreshTopics().catch((error) => toast(error.message, true)));
   $("topic-filter").addEventListener("input", renderTopics);
 }

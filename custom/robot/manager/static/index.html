@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Custom Robot Manager</title>
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -50,6 +50,7 @@
             <div class="sensor-row"><span>Follower profile</span><strong id="dashboard-robot-profile">—</strong></div>
             <div class="sensor-row"><span>Leader</span><strong id="dashboard-leader-status">LG2 · status unavailable</strong></div>
             <div class="sensor-row"><span>ROS 2</span><strong id="dashboard-ros-status">Waiting</strong></div>
+            <div class="sensor-row"><span>Robot PC internet</span><strong id="dashboard-internet-status" class="dashboard-internet-unknown" title="Checking outbound HTTPS from the Robot PC.">Checking</strong></div>
             <div class="sensor-row dashboard-active-sensors"><span>Active sensors</span><strong id="dashboard-sensors">—</strong></div>
             <p class="eyebrow battery-heading">BATTERY HEALTH</p>
             <div id="dashboard-battery-health" class="battery-list"></div>
@@ -222,7 +223,7 @@
               <p class="hint">LB and RB are read from the controller's shoulder buttons. Their button numbers and live values are shown above. Start MoveIt and wait for Ready before testing arm motion. If the D-pad values do not match, choose the matching controller layout.</p>
               <div class="gyro-setting">
                 <label><input id="gyro-sensor-toggle" type="checkbox"> Use the Ally gyro sensor directly for wrist rotation</label>
-                <small>From an ai_worker checkout on the Ally, run <code>custom/robot/scripts/start_ally_gyro_bridge.sh</code>. Open this page on the Ally and turn off HHD motion input. Hold LB or RB to rotate that wrist. Live roll, pitch, and yaw rates appear below.</small>
+                <small>From an ai_worker checkout on the Ally, run <code>custom/pc/ally/scripts/start_ally_gyro_bridge.sh</code>. Open this page on the Ally and turn off HHD motion input. Hold LB or RB to rotate that wrist. Live roll, pitch, and yaw rates appear below.</small>
                 <span id="gyro-stream-status" class="hint">Direct gyro input is off.</span>
               </div>
               <p class="hint">The left stick combines X and Y for diagonal driving. The right stick streams lift targets at 100 Hz. When LB or RB is held, its Y axis moves the selected end-effector in Z instead. Center the sticks to stop.</p>
@@ -242,27 +243,52 @@
         <div class="content-grid two-columns">
           <article class="panel">
             <div class="panel-heading"><div><p class="eyebrow">LIVE VISUALIZATION</p><h2>Foxglove</h2></div><span id="foxglove-pill" class="pill neutral">Stopped</span></div>
-            <p class="muted">Start the ROS WebSocket bridge in ai_worker, then connect Foxglove Desktop from a computer on the robot network. Use it for camera streams, point clouds, TF, and live topic panels; this manager still handles robot status and control.</p>
+            <p class="muted">Start the ROS WebSocket bridge in ai_worker, then connect Foxglove Desktop from a computer on the robot network. The custom layout combines the live model, lidar, all three cameras, robot health, joint targets, grippers, base/gamepad controls, and optional Ally gyro wrist rotation.</p>
             <div class="button-row"><button id="start-foxglove" class="button primary">Start Foxglove bridge</button><button id="stop-foxglove" class="button danger-outline">Stop bridge</button></div>
             <div class="connection-box"><span>WebSocket</span><code id="foxglove-url">ws://robot:8765</code><button id="copy-foxglove" class="button secondary small-button">Copy</button></div>
-            <a id="open-foxglove" class="button secondary full-link" target="_blank" rel="noopener">Open Foxglove Desktop</a>
+            <a id="open-foxglove" class="button secondary full-link" target="_blank" rel="noopener">Connect Foxglove Desktop</a>
+            <p class="hint"><strong>One-time setup on each PC:</strong> install the Custom Robot Operator extension, then import <code>custom/robot/manager/static/foxglove_sg2_left_sh5_right.json</code> from this Git checkout using <strong>Layouts → Import from file</strong>. Foxglove keeps the imported layout locally, so you do not repeat this when reconnecting; re-import only after a layout update. The <strong>Connect Foxglove Desktop</strong> button above already opens Foxglove and fills in the robot connection.</p>
+            <p class="hint">Extension install steps: <code>custom/pc/foxglove/custom_robot_operator/README.md</code>. The extension is installed once on the PC; the robot only needs the Foxglove bridge.</p>
           </article>
-          <article class="panel"><p class="eyebrow">VISUALIZATION NOTES</p><h2>What Foxglove shows</h2><p class="muted">Foxglove is an optional ROS visualization client for image and point-cloud panels, TF, and live topic inspection. The manager already provides robot health, controls, and its own live URDF viewer.</p><p class="hint">This bridge listens on port 8765. Connect Foxglove Desktop to the WebSocket address shown here.</p></article>
+          <article class="panel"><p class="eyebrow">VISUALIZATION NOTES</p><h2>Remote operator view</h2><p class="muted">The Foxglove layout is designed to inspect and operate the robot when it is outside your direct view. Keep the 3D model, point cloud, left wrist, head, and right wrist images visible together. The Operator panel includes live sensor/robot health and manager-checked controls.</p><p class="hint">This bridge listens on port 8765. The manager installs it inside the current ai_worker container if needed; after a recreated container, start Foxglove again to reinstall. Foxglove client publishing is limited to the manager command topic. Direct Ally gyro samples stream from this manager only while an arm is selected and the panel toggle is enabled. Use the view only on the trusted robot network, and keep the physical E-stop accessible.</p></article>
         </div>
       </section>
 
       <section id="page-recordings" class="page">
+        <article class="panel video-preview-panel">
+          <div class="panel-heading"><div><p class="eyebrow">LIVE CAMERAS</p><h2>Camera views</h2></div><span id="camera-preview-pill" class="pill neutral">Preview off</span></div>
+          <div id="camera-preview-grid" class="video-camera-grid">
+            <article class="video-camera-tile" data-camera="left">
+              <div class="camera-tile-heading"><strong>Left wrist</strong><span id="camera-left-rec" class="recording-indicator hidden">REC</span><small id="camera-left-state">Waiting</small></div>
+              <div class="camera-view wrist-view"><span id="camera-left-placeholder" class="camera-view-placeholder">Waiting for left wrist camera</span><img id="camera-preview-left" class="camera-live-image rotate-live hidden" alt="Live left wrist camera preview"></div>
+            </article>
+            <article class="video-camera-tile" data-camera="head">
+              <div class="camera-tile-heading"><strong>Head</strong><span id="camera-head-rec" class="recording-indicator hidden">REC</span><small id="camera-head-state">Waiting</small></div>
+              <div class="camera-view head-view"><span id="camera-head-placeholder" class="camera-view-placeholder">Waiting for head camera</span><img id="camera-preview-head" class="camera-live-image hidden" alt="Live head camera preview"></div>
+            </article>
+            <article class="video-camera-tile" data-camera="right">
+              <div class="camera-tile-heading"><strong>Right wrist</strong><span id="camera-right-rec" class="recording-indicator hidden">REC</span><small id="camera-right-state">Waiting</small></div>
+              <div class="camera-view wrist-view"><span id="camera-right-placeholder" class="camera-view-placeholder">Waiting for right wrist camera</span><img id="camera-preview-right" class="camera-live-image rotate-live hidden" alt="Live right wrist camera preview"></div>
+            </article>
+          </div>
+          <p class="hint">Live preview runs only while this Video page is open. Wrist feeds and saved wrist videos are displayed in portrait.</p>
+        </article>
+
         <div class="content-grid two-columns">
           <article class="panel">
             <div class="panel-heading"><div><p class="eyebrow">CAMERA VIDEO</p><h2>New recording</h2></div><span id="recording-pill" class="pill neutral">Ready</span></div>
             <label for="recording-name">Recording name</label><input id="recording-name" type="text" placeholder="recording_YYYYMMDD_HHMMSS" maxlength="60">
-            <div class="settings-grid camera-checks"><label class="check-row"><input type="checkbox" value="head" checked><span>Head</span></label><label class="check-row"><input type="checkbox" value="left" checked><span>Left wrist</span></label><label class="check-row"><input type="checkbox" value="right" checked><span>Right wrist</span></label></div>
+            <div class="settings-grid camera-checks"><label class="check-row"><input type="checkbox" value="left" checked><span>Left wrist</span></label><label class="check-row"><input type="checkbox" value="head" checked><span>Head</span></label><label class="check-row"><input type="checkbox" value="right" checked><span>Right wrist</span></label></div>
             <div class="button-row"><button id="start-recording" class="button primary">Start video recording</button><button id="stop-recording" class="button danger-outline">Stop and save</button></div>
-            <p class="hint">Only selected camera video is saved. No ROS data or robot motion is recorded.</p>
+            <p class="hint">Selected camera videos are saved together in one recording. No ROS data or robot motion is recorded.</p>
           </article>
           <article class="panel"><div class="panel-heading"><div><p class="eyebrow">VIDEO LIBRARY</p><h2>Playback</h2></div><button id="refresh-videos" class="button secondary small-button">Refresh</button></div><div id="video-list" class="video-list"><p class="muted">No recordings found.</p></div></article>
         </div>
-        <article class="panel video-player-panel hidden" id="video-player-panel"><div class="panel-heading"><div><p class="eyebrow">PLAYBACK</p><h2 id="video-title">Recording</h2></div><button id="close-video" class="button secondary small-button">Close</button></div><video id="video-player" controls playsinline></video></article>
+        <article class="panel video-player-panel hidden" id="video-playback-panel">
+          <div class="panel-heading"><div><p class="eyebrow">SYNCHRONIZED PLAYBACK</p><h2 id="video-title">Recording</h2></div><button id="close-video" class="button secondary small-button">Close</button></div>
+          <div id="video-playback-grid" class="video-camera-grid playback-grid"></div>
+          <div class="video-playback-controls"><button id="video-play-pause" class="button secondary" disabled>Play all</button><input id="video-playback-seek" type="range" min="0" max="0" step="0.05" value="0" aria-label="Seek all camera views"><span id="video-playback-time">0:00 / 0:00</span></div>
+        </article>
       </section>
 
       <section id="page-topics" class="page">
@@ -286,6 +312,6 @@
   </dialog>
   <div id="toast" class="toast" role="status"></div>
   <script src="/static/robot_viewer.js?v=5"></script>
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=19"></script>
 </body>
 </html>

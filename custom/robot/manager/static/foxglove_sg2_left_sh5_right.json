@@ -1,0 +1,143 @@
+{
+  "configById": {
+    "3D!customrobot": {
+      "layers": {
+        "a96b92d7-dad7-43e1-97bd-f44ef1beaa13": {
+          "visible": true,
+          "frameLocked": true,
+          "label": "Robot grid",
+          "instanceId": "a96b92d7-dad7-43e1-97bd-f44ef1beaa13",
+          "layerId": "foxglove.Grid",
+          "size": 4,
+          "divisions": 20,
+          "lineWidth": 1,
+          "color": "#3b82f6",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "order": 1,
+          "frameId": "base_link"
+        },
+        "f7ac7a59-64ea-4d42-99e4-bd303d3fd92e": {
+          "visible": true,
+          "frameLocked": true,
+          "label": "Robot model",
+          "instanceId": "f7ac7a59-64ea-4d42-99e4-bd303d3fd92e",
+          "layerId": "foxglove.Urdf",
+          "sourceType": "topic",
+          "url": "",
+          "filePath": "",
+          "parameter": "",
+          "topic": "/robot_description",
+          "framePrefix": "",
+          "displayMode": "auto",
+          "fallbackColor": "#d9dee7",
+          "order": 2
+        }
+      },
+      "cameraState": {
+        "perspective": true,
+        "distance": 2.9,
+        "phi": 1.12,
+        "thetaOffset": 45,
+        "targetOffset": [0, 0, 0.9],
+        "target": [0, 0, 0],
+        "targetOrientation": [0, 0, 0, 1],
+        "fovy": 45,
+        "near": 0.05,
+        "far": 500
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "fixedFrame": "base_link",
+      "scene": {
+        "enableStats": false,
+        "transforms": {
+          "editable": false,
+          "showLabel": false,
+          "axisScale": 0.08,
+          "lineWidth": 1,
+          "labelSize": 0.08
+        },
+        "ignoreColladaUpAxis": false,
+        "meshUpAxis": "z_up"
+      },
+      "transforms": {},
+      "topics": {
+        "/scan_cloud": {
+          "visible": true,
+          "colorField": "intensity",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "explicitAlpha": 1,
+          "pointSize": 1
+        },
+        "/scan": {
+          "visible": false
+        }
+      }
+    },
+    "ImageViewPanel!leftwrist": {
+      "foxglovePanelTitle": "Left Wrist Camera",
+      "cameraTopic": "/camera_left/camera_left/color/image_rect_raw/compressed",
+      "enabledMarkerTopics": [],
+      "mode": "fit",
+      "pan": {"x": 0, "y": 0},
+      "rotation": 90,
+      "flipVertical": true,
+      "synchronize": false,
+      "transformMarkers": false,
+      "zoom": 1
+    },
+    "ImageViewPanel!headcamera": {
+      "foxglovePanelTitle": "Head Camera",
+      "cameraTopic": "/zed/zed_node/left/image_rect_color/compressed",
+      "enabledMarkerTopics": [],
+      "mode": "fit",
+      "pan": {"x": 0, "y": 0},
+      "rotation": 0,
+      "synchronize": false,
+      "transformMarkers": false,
+      "zoom": 1
+    },
+    "ImageViewPanel!rightwrist": {
+      "foxglovePanelTitle": "Right Wrist Camera",
+      "cameraTopic": "/camera_right/camera_right/color/image_rect_raw/compressed",
+      "enabledMarkerTopics": [],
+      "mode": "fit",
+      "pan": {"x": 0, "y": 0},
+      "rotation": 90,
+      "flipVertical": true,
+      "synchronize": false,
+      "transformMarkers": false,
+      "zoom": 1
+    },
+    "custom-robot-operator.Robot Operator!operator": {
+      "foxglovePanelTitle": "Operator / teleop"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": {"speed": 1},
+  "layout": {
+    "direction": "column",
+    "first": {
+      "direction": "row",
+      "first": "3D!customrobot",
+      "second": {
+        "direction": "column",
+        "first": "ImageViewPanel!leftwrist",
+        "second": {
+          "direction": "column",
+          "first": "ImageViewPanel!headcamera",
+          "second": "ImageViewPanel!rightwrist",
+          "splitPercentage": 50
+        },
+        "splitPercentage": 33.3333
+      },
+      "splitPercentage": 68
+    },
+    "second": "custom-robot-operator.Robot Operator!operator",
+    "splitPercentage": 66
+  }
+}

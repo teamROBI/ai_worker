@@ -32,6 +32,8 @@ browser gamepad support.
   containers, installed software versions, and the source update status against
   the locally fetched Git reference. Version information is read only; package
   and container registries are not queried.
+  It also checks outbound HTTPS connectivity from the Robot PC every 30 seconds;
+  this status reflects the host connection, not a separate check inside Docker.
 - The System page groups follower/LG2/Zenoh bringup, live ROS health, a
   terminal-style view of the selected process command and its combined
   stdout/stderr as it runs, and a 3D view of the active URDF. The browser renders
@@ -65,8 +67,8 @@ browser gamepad support.
   Smoothness is still limited by per-update IK latency; a full MoveIt Servo path
   is a future improvement.
 - Direct wrist gyro input reads the Ally X BMI323 through Linux IIO. Run
-  `custom/robot/scripts/start_ally_gyro_bridge.sh` from an ai_worker checkout on
-  the Ally and open this manager page in the Ally's browser. The bridge sleeps
+  `custom/pc/ally/scripts/start_ally_gyro_bridge.sh` from an ai_worker checkout
+  on the Ally and open this manager page in the Ally's browser. The bridge sleeps
   until the Controls page requests gyro data while an arm is selected, and stops
   sampling when control ends or the manager heartbeat is lost. Turn off HHD
   motion input while this bridge reads the sensor. Enable "Use the Ally gyro
@@ -78,7 +80,42 @@ browser gamepad support.
   the SG2-left / SH5-right custom profile. SH5-only MoveIt configuration is
   not currently available.
 - Start and stop the Foxglove bridge, record camera video, play saved video, and
-  inspect ROS 2 topics in read-only mode.
+  inspect ROS 2 topics in read-only mode. Starting Foxglove installs the
+  `ros-jazzy-foxglove-bridge` package inside `ai_worker` if it is missing. That
+  installation lasts for the current container; after container recreation,
+  the manager installs it again the next time Foxglove starts. This requires
+  outbound package-repository access from inside the container.
+- The Video page shows simultaneous left-wrist, head, and right-wrist previews
+  while the page is open. Preview frames are capped at 640×480 and about 2.5
+  frames per second, and the ROS subscriptions stop when you leave the page or
+  hide its browser tab. Recording badges identify exactly which cameras are
+  being saved. Playback groups the camera files into one recording with shared
+  play/pause and seek controls; old landscape wrist clips rotate at playback.
+  Newly recorded wrist clips are saved in portrait orientation.
+- The Git checkout includes the operator layout for SG2-left / SH5-right at
+  `custom/robot/manager/static/foxglove_sg2_left_sh5_right.json`. Import that
+  local file once on each Foxglove PC; Foxglove retains the layout locally.
+  Install the desktop extension in `custom/pc/foxglove/custom_robot_operator`
+  before importing the JSON layout. It arranges the larger live URDF and lidar
+  point cloud beside left wrist, head, and right wrist camera views, with the
+  operator panel below. The panel shows feedback and sensor health, bounded
+  joints and gripper controls, local named poses, keyboard base control, and
+  gamepad base/lift/head/gripper/Cartesian controls. When enabled, the panel
+  also streams mapped Ally gyro RPY data while LB/RB selects an arm. Run
+  `custom/pc/ally/scripts/start_ally_gyro_bridge.sh` on the Ally and turn off
+  HHD motion input. The extension infers the manager HTTPS URL from the active
+  Foxglove connection; trust that local certificate in the PC browser if the
+  stream cannot connect. The manager accepts this stream request as sample-only
+  access and still routes every robot command through the existing lease and
+  validation checks.
+  The manager-owned bridge exposes the TF, joint, robot-description, point-cloud,
+  camera, and operator-state topics used by this layout. It allows client
+  publishing only to `/custom_robot_manager/operator_command`; the manager
+  forces Foxglove commands through its existing lease, readiness, topic-route,
+  and robot-limit checks. Start the bridge through this manager so those
+  restrictions are applied.
+  In Foxglove, choose Layouts → Import from file and select the JSON from the
+  Git checkout, then open the imported layout. Re-import only after we update it.
 
 Camera, lidar, and topic health depend on the corresponding ROS publishers being
 active. Video recording saves camera video only; it does not record ROS data or

@@ -26,3 +26,7 @@ encoding dependencies, described in the manual.
 
 Recordings are written to `custom/shared/record/videos/` on the executing machine
 and ignored by Git. Each machine keeps its own recordings.
+
+The headless recorder rotates left and right wrist camera frames into portrait
+orientation before encoding them. The custom manager keeps all selected camera
+files under one recording name so its playback page can show the feeds together.
