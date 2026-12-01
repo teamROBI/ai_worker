@@ -48,6 +48,7 @@ type GamepadLayout = {
 };
 type PadSnapshot = { name: string; mapping: string; leftX: number; leftY: number; rightX: number; rightY: number; lb: boolean; rb: boolean; lt: number; rt: number };
 type Preset = { name: string; profile: string; positions: Record<string, number> };
+type LiveConnectionMetadata = { connection?: { host?: string } };
 
 const CSS = `
   * { box-sizing: border-box; }
@@ -412,7 +413,11 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
     context.setDefaultPanelTitle("Robot Operator");
     context.subscribe([{ topic: STATE_TOPIC }, { topic: RESULT_TOPIC }]);
     context.watch("currentFrame");
-    context.watch("connection");
+    // `connection` is available in newer Foxglove runtimes but not in the
+    // version of @foxglove/extension currently pinned by this project.
+    try {
+      (context as unknown as { watch(field: string): void }).watch("connection");
+    } catch { /* Older Foxglove versions may not recognize this render field. */ }
     try {
       context.advertise?.(COMMAND_TOPIC, "std_msgs/msg/String");
       setConnection({ connected: false, publish: Boolean(context.publish && context.advertise) });
@@ -423,7 +428,9 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
     const previousRender = context.onRender;
     context.onRender = (renderState, done) => {
       try {
-        const host = renderState.connection?.host;
+        // Newer Foxglove Desktop versions include connection metadata at runtime;
+        // the SDK version pinned by this project does not yet type that field.
+        const host = (renderState as typeof renderState & LiveConnectionMetadata).connection?.host;
         if (host && !managerUrlRef.current) {
           const inferred = `https://${host}:8443`;
           managerUrlRef.current = inferred;
@@ -806,7 +813,7 @@ function OperatorPanel({ context }: { context: PanelExtensionContext }): ReactEl
 
   async function setJointTarget(joint: Joint) {
     const shown = targets[joint.name];
-    if (!Number.isFinite(shown)) return;
+    if (shown === undefined || !Number.isFinite(shown)) return;
     setError("");
     try {
       await request({ op: "command_joints", positions: { [joint.name]: robotValue(joint, shown) }, duration });

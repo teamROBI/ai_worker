@@ -120,7 +120,7 @@ if [[ -z "$installed_extension" || "$stored_hash" != "$source_hash" ]]; then
 
   printf 'Building and installing Custom Robot Operator in Foxglove.\n'
   if ! (cd -- "$extension_dir" && npm run local-install); then
-    die "Foxglove could not install the local extension. Check that Foxglove Desktop is signed in with a developer seat, then retry."
+    die "Extension build/install failed; review the build output above. If it reports a Foxglove local-extension permission error, sign in to Foxglove Desktop with a developer seat and retry."
   fi
 
   mkdir -p "$install_state_dir"
