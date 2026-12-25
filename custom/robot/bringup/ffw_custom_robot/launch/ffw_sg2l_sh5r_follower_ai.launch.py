@@ -415,11 +415,12 @@ def generate_launch_description():
         output='screen',
     )
 
-    # Start after every initial motion; without initial motion, wait for controllers.
+    # Start after the arm, head, lift and base initial motions; without initial motion,
+    # wait for controllers. The hand is not part of arm teleoperation, so it cannot block it.
     initialization_processes = [
         joint_trajectory_executor_left, joint_trajectory_executor_right,
         joint_trajectory_executor_head, joint_trajectory_executor_lift,
-        joint_trajectory_executor_right_hand, swerve_drive_spawner,
+        swerve_drive_spawner,
     ]
     after_initialization = start_after_success(initialization_processes, teleoperation_node)
     teleoperation_start_handlers = [

@@ -98,7 +98,9 @@
             0.0, 0.0, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0]
       duration: 5.0
-      epsilon: 0.2
+      # Real fingers rest up to ~0.06 rad off target and report small velocities.
+      position_tolerance: 0.2
+      velocity_tolerance: 0.1
       action_topic: '/hand_r_controller/follow_joint_trajectory'
       joint_states_topic: '/joint_states'
 
