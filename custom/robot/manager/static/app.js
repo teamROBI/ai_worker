@@ -45,6 +45,7 @@ const state = {
   robotModelFollowerWasRunning: false,
   logLoaded: false,
   logProcess: null,
+  vrModelChosen: false,
   logSnapshot: [],
   logDisplayLines: [],
   logRequest: null,
@@ -833,9 +834,14 @@ async function selectControlMode(source) {
 }
 
 const VR_HELP = {
-  sg2: "Quest controllers. In the headset, hold both grips and press X + A to engage; release a grip to pause.",
-  sh5: "Hand tracking. Pinch with one hand and make a fist with the other for 3 seconds to engage or pause. The hands can open on their own while paused, so keep them empty.",
-  sg2l_sh5r: "Hand tracking: both arms and the right hand; the left gripper does not move. Pinch with one hand and make a fist with the other for 3 seconds to engage or pause. The right hand can open on its own while paused, so keep it empty.",
+  sg2: "Hold both grips and press X + A to engage; release a grip to pause. The thumbsticks move the head, lift and base even without the grips.",
+  sh5: "Pinch with one hand and make a fist with the other for 3 seconds to engage or pause. The hands can open on their own while paused, so keep them empty.",
+};
+// What the chosen VR mode leaves unmoved on each follower profile.
+const VR_LIMITS = {
+  sg2: { sh5: "The grippers do not move in this mode." },
+  sh5: { sg2: "The hands do not move in this mode." },
+  sg2l_sh5r: { sg2: "The right hand does not move in this mode.", sh5: "The left gripper does not move in this mode." },
 };
 
 function updateVr(publisher, ros, followerRunning, leaderRunning, unknown) {
@@ -847,9 +853,14 @@ function updateVr(publisher, ros, followerRunning, leaderRunning, unknown) {
   setPill("vr-pill", running ? "Running" : any ? "Partly running" : unknown ? "Status unavailable" : "Stopped",
     running ? "good" : any || unknown ? "warn" : "neutral");
   const profile = followerRunning ? ros?.processes?.follower?.profile : null;
+  // Show the running mode; otherwise suggest one for the profile until the user picks.
+  const select = $("vr-model");
+  if (publisher?.model) select.value = publisher.model;
+  else if (!state.vrModelChosen && profile) select.value = profile === "sg2" ? "sg2" : "sh5";
+  select.disabled = any;
   $("vr-detail").textContent = any && !running
     ? `Only the ${publisherRunning ? "VR publisher" : "motion controller"} is running. Check the process logs, then stop VR and start it again.`
-    : (VR_HELP[profile] || "Start the follower first.");
+    : profile ? [VR_HELP[select.value], VR_LIMITS[profile]?.[select.value]].filter(Boolean).join(" ") : "Start the follower first.";
   $("vr-url").textContent = `https://${location.hostname}:8012?ws=wss://${location.hostname}:8012`;
   setActionDisabled("start-vr", any || !followerRunning || leaderRunning !== false || Boolean(ros?.control_owner));
   setActionDisabled("stop-vr", !any);
@@ -2278,10 +2289,11 @@ function wireEvents() {
   $("stop-zenoh").addEventListener("click", () => actionButton($("stop-zenoh"), async () => { await post("/api/zenoh/stop"); toast("Zenoh daemon stopped."); await refreshStatus(true); }));
   $("start-vr").addEventListener("click", () => actionButton($("start-vr"), async () => {
     await stopControl();
-    await post("/api/vr/start");
+    await post("/api/vr/start", { model: $("vr-model").value });
     toast("VR started. Open the address in the Quest browser and press Enter VR.");
     await refreshStatus(true);
   }));
+  $("vr-model").addEventListener("change", () => { state.vrModelChosen = true; refreshStatus(true); });
   $("stop-vr").addEventListener("click", () => actionButton($("stop-vr"), async () => { await post("/api/vr/stop"); toast("VR teleop stopped."); await refreshStatus(true); }));
   $("copy-vr").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText($("vr-url").textContent); toast("Quest browser address copied."); }

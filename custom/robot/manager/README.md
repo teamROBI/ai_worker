@@ -90,10 +90,11 @@ Choosing a single live camera sends image data only for that camera.
 - Start or stop the LG2 leader and Zenoh daemon.
 - **Bringup → VR teleop** starts the official motion controller in `ai_worker`
   and the VR publisher in the `robotis-applications` container with one button;
-  **Stop VR** stops both. The follower must be running. SG2 uses Quest
-  controllers; SH5 and the mixed setup use hand tracking. On the mixed setup the
-  left gripper does not move, and the motion controller's collision model does
-  not include the right hand. Open the address on the card in the Quest browser,
+  **Stop VR** stops both. The follower must be running. Choose the **VR mode**:
+  SG2 uses Quest controllers and SH5 uses hand tracking; the card preselects one
+  from the follower profile. On the mixed setup, SG2 mode leaves the right hand
+  still and SH5 mode leaves the left gripper still, and the motion controller's
+  collision model never includes the right hand. Open the address on the card in the Quest browser,
   press **Enter VR**, then engage with the gesture the card describes. Stop the
   LG2 leader and manual controls first. A VR publisher or motion controller
   started by hand must be stopped before the console starts its own.

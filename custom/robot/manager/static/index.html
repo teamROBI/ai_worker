@@ -156,7 +156,14 @@
             </article>
             <article class="panel">
               <div class="panel-heading"><h2>VR teleop</h2><span id="vr-pill" class="pill neutral">Checking</span></div>
-              <p id="vr-detail" class="service-detail muted">Start the follower first.</p>
+              <div class="follower-field">
+                <label for="vr-model">VR mode</label>
+                <select id="vr-model">
+                  <option value="sg2">SG2 · Quest controllers</option>
+                  <option value="sh5" selected>SH5 · hand tracking</option>
+                </select>
+              </div>
+              <p id="vr-detail" class="hint">Start the follower first.</p>
               <div class="connection-box"><span>Quest browser</span><code id="vr-url"></code><button id="copy-vr" class="button secondary small-button" aria-label="Copy Quest browser address">Copy</button></div>
               <div class="button-row">
                 <button id="start-vr" class="button primary" disabled>Start VR</button>

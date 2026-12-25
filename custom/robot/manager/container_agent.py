@@ -1135,24 +1135,16 @@ class ManagerRosNode(Node):
         managed = self._processes.get("vr_controller")
         return bool(managed and managed.process.poll() is None)
 
-    def start_vr_controller(self) -> dict[str, Any]:
-        """Start the motion controller and return the matching VR publisher model."""
+    def start_vr_controller(self, model: str) -> dict[str, Any]:
+        """Start the motion controller that matches the chosen VR publisher model."""
+        if model not in {"sg2", "sh5"}:
+            raise ValueError("Choose SG2 or SH5 VR mode.")
         official_follower = self._s6_service_running("ai_worker_bringup")
         with self._lock:
             follower = self._processes.get("follower")
             if not official_follower and not (follower and follower.process.poll() is None):
                 raise RuntimeError("Start the follower robot before starting VR teleop.")
             profile = self._profile
-        if not profile and official_follower:
-            try:
-                profile = Path("/run/robot_type").read_text().strip().lower()
-            except OSError:
-                profile = ""
-        if profile not in ALLOWED_PROFILES:
-            raise RuntimeError("The follower profile is unknown, so the VR mode cannot be chosen.")
-        # The SG2 publisher reads Quest controllers; the SH5 publisher tracks bare hands.
-        hands = profile != "sg2"
-        model = "sh5" if hands else "sg2"
         leader_service = self._s6_service_running("avatar_bringup")
         with self._lock:
             leader = self._processes.get("leader")
@@ -1162,14 +1154,16 @@ class ManagerRosNode(Node):
                 raise RuntimeError("Stop manual motion controls before starting VR teleop.")
             if time.monotonic() - self._joint_state_at > 0.5 or not self._joint_positions:
                 raise RuntimeError("Fresh /joint_states feedback is not available yet.")
-            if not self._vr_running() and "vr_controller" in self.get_node_names():
+            if self._vr_running():
+                raise RuntimeError("VR is already running. Stop it before starting it again.")
+            if "vr_controller" in self.get_node_names():
                 raise RuntimeError("A VR motion controller is already running outside the console. Stop it first.")
             command = [
                 "ros2", "launch", "cyclo_motion_controller_ros", "ai_worker_controller.launch.py",
-                "controller_type:=vr", *(["hand:=true"] if hands else []),
+                # SH5 tracks bare hands, so it also needs the hand retargeting node.
+                "controller_type:=vr", *(["hand:=true"] if model == "sh5" else []),
             ]
-            result = self._start_process("vr_controller", command, profile=profile)
-        return {**result, "model": model}
+            return self._start_process("vr_controller", command, profile=profile)
 
     def start_zenoh(self) -> dict[str, Any]:
         return self._start_process("zenoh", ["ros2", "run", "rmw_zenoh_cpp", "rmw_zenohd"])
@@ -2235,7 +2229,7 @@ class ManagerRosNode(Node):
         if operation == "stop_moveit":
             return self._stop_process("moveit")
         if operation == "start_vr_controller":
-            return self.start_vr_controller()
+            return self.start_vr_controller(str(request.get("model", "")))
         if operation == "stop_vr_controller":
             return self._stop_process("vr_controller")
         if operation == "start_leader":

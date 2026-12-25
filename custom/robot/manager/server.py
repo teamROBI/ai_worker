@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from vr_publisher import CONTAINER as VR_CONTAINER, VrPublisher
+from vr_publisher import CONTAINER as VR_CONTAINER, MODELS as VR_MODELS, VrPublisher
 
 
 MANAGER_DIR = Path(__file__).resolve().parent
@@ -679,7 +679,9 @@ class ManagerBackend:
         self.ensure_worker()
         return self.agent.call("start_follower", timeout=12, **values)
 
-    def start_vr(self) -> dict[str, Any]:
+    def start_vr(self, model: str) -> dict[str, Any]:
+        if self.vr_publisher.state()["running"]:
+            raise ManagerError("VR is already running. Stop it before starting it again.")
         container = self.container_state(VR_CONTAINER)
         if not container["exists"]:
             raise ManagerError(f"The {VR_CONTAINER} container does not exist on this Robot PC.")
@@ -689,13 +691,13 @@ class ManagerBackend:
                 raise ManagerError(result.stderr.strip() or f"Could not start {VR_CONTAINER}.")
         self.ensure_zenoh()
         self.ensure_worker()
-        controller = self.agent.call("start_vr_controller", timeout=12)
+        self.agent.call("start_vr_controller", timeout=12, model=model)
         try:
-            self.vr_publisher.start(controller["model"])
+            self.vr_publisher.start(model)
         except (OSError, RuntimeError) as exc:
             self.agent.call("stop_vr_controller", timeout=20)
             raise ManagerError(str(exc)) from exc
-        return {"running": True, "model": controller["model"]}
+        return {"running": True, "model": model}
 
     def stop_vr(self) -> dict[str, Any]:
         # Stop the motion controller first so arm commands end before the headset feed does.
@@ -1037,7 +1039,10 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/moveit/stop":
             return self.backend.stop_moveit()
         if path == "/api/vr/start":
-            return self.backend.start_vr()
+            model = str(values.get("model", ""))
+            if model not in VR_MODELS:
+                raise ValueError("Choose SG2 or SH5 VR mode.")
+            return self.backend.start_vr(model)
         if path == "/api/vr/stop":
             return self.backend.stop_vr()
         if path == "/api/leader/start":

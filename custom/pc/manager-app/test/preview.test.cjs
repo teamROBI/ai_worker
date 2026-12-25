@@ -42,8 +42,8 @@ test("controls and bringup update only the current simulated session", async () 
   assert.equal((await post(handler, "/api/control/stop", { source: "browser" })).stopped, true);
   assert.equal((await readStatus()).control_owner, null);
   const fullStatus = async () => (await request(handler, "/api/status")).json();
-  await post(handler, "/api/vr/start");
-  assert.equal((await fullStatus()).vr_publisher.running, true);
+  await post(handler, "/api/vr/start", { model: "sg2" });
+  assert.deepEqual((await fullStatus()).vr_publisher, { running: true, model: "sg2" });
   await post(handler, "/api/robot/stop");
   assert.equal((await readStatus()).processes.follower.running, false);
   assert.equal((await fullStatus()).vr_publisher.running, false);

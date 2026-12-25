@@ -107,6 +107,7 @@ function simulation(videoSize) {
   const recordings = [{ id: 1, name: "Sample camera session", cameras: Object.keys(CAMERAS), modified: Date.now() / 1000 }];
   const presets = [{ name: "Ready pose", profile: "sg2l_sh5r", positions: Object.fromEntries([...joints].map(([name, joint]) => [name, joint.position])) }];
   let profile = "sg2l_sh5r";
+  let vrModel = null;
   let owner = null;
   let leaseEnd = 0;
   let topic = null;
@@ -120,7 +121,7 @@ function simulation(videoSize) {
     return {
       ai_worker: { exists: true, running: true, name: "ai_worker" },
       zenoh: { exists: true, running: processes.zenoh.running, name: "zenoh_daemon" },
-      vr_publisher: { running: processes.vr_controller.running },
+      vr_publisher: { running: processes.vr_controller.running, model: processes.vr_controller.running ? vrModel : null },
       ros: {
         ros_connected: true, follower_profile: profile, control_owner: activeOwner(),
         joint_feedback: { available: ready, present: ready, publishers: Number(ready), count: ready ? joints.size : 0 },
@@ -165,6 +166,7 @@ function simulation(videoSize) {
   function serviceAction(service, running, body) {
     const role = SERVICES.get(service);
     if (role === "follower" && running) profile = body.profile;
+    if (role === "vr_controller" && running) vrModel = body.model;
     if (role === "follower" && !running) {
       for (const other of ["leader", "moveit", "video_record", "vr_controller"]) processes[other].running = false;
       owner = null;
