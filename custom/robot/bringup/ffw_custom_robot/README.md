@@ -42,8 +42,13 @@ and the left gripper. It starts after the initial motion with no control source;
 holding both leader triggers for about two seconds selects the leader and enables
 both arms. Hold them again to stop.
 
-- The right SH5 hand is not driven. The right trigger only takes part in the
-  two-trigger gesture.
+- The right trigger opens and closes the right SH5 hand
+  (`ffw_custom_robot/right_hand_teleop.py`), the same way the left trigger drives
+  the gripper. It moves only while the leader drives the right arm and holds its
+  position otherwise. `trigger_open`, `trigger_closed` and `max_joint_speed` are
+  node parameters. When teleoperation starts, the hand moves to the trigger's
+  position, so it releases anything it was holding.
+- Holding both triggers to start or stop also applies while grasping.
 - The leader thumbsticks drive the head and lift directly, with or without
   teleoperation.
 - `ffw_custom_robot/arm_model.py` builds the self-collision model at launch: SG2

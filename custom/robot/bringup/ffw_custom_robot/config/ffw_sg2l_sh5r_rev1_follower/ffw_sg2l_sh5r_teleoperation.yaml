@@ -1,6 +1,6 @@
 # Cyclo teleoperation for SG2 left gripper + SH5 right hand.
 # Based on ffw_sg2_teleoperation.yaml; the right side follows the SH5 config.
-# The right hand is not driven by teleoperation.
+# The right hand is driven separately by ffw_custom_robot/right_hand_teleop.py.
 # Independent of leader hardware and leader calculation models.
 cyclo_teleoperation:
   ros__parameters:

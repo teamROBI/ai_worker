@@ -29,5 +29,7 @@ setup(
     zip_safe=True,
     description='Local mixed-gripper configuration for the AI Worker.',
     license='Apache-2.0',
-    entry_points={'console_scripts': []},
+    entry_points={'console_scripts': [
+        'right_hand_teleop = ffw_custom_robot.right_hand_teleop:main',
+    ]},
 )

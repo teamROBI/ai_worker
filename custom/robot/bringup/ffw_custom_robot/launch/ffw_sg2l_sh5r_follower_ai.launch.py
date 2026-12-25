@@ -407,6 +407,14 @@ def generate_launch_description():
         output='screen',
     )
 
+    # Right trigger to right hand. It publishes only while the leader drives the right arm.
+    right_hand_teleop_node = Node(
+        package='ffw_custom_robot',
+        executable='right_hand_teleop',
+        name='right_hand_teleop',
+        output='screen',
+    )
+
     # Start after every initial motion; without initial motion, wait for controllers.
     initialization_processes = [
         joint_trajectory_executor_left, joint_trajectory_executor_right,
@@ -428,6 +436,7 @@ def generate_launch_description():
     return LaunchDescription(
         declared_arguments + [
             *teleoperation_start_handlers,
+            right_hand_teleop_node,
             control_node,
             robot_state_pub_node,
             joint_state_broadcaster_spawner,
