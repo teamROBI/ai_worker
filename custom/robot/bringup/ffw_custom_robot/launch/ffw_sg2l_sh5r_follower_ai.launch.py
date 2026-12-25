@@ -16,6 +16,11 @@
 #
 # Authors: Sungho Woo, Woojin Wie, Wonho Yun
 
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from ffw_bringup.launch_utils import start_after_success
+from ffw_custom_robot.arm_model import write_mixed_model
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.actions import ExecuteProcess
@@ -31,6 +36,7 @@ from launch.substitutions import FindExecutable
 from launch.substitutions import LaunchConfiguration
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterFile, ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -381,8 +387,47 @@ def generate_launch_description():
         }],
     )
 
+    # Teleoperation relays the LG2 leader to the arm controllers. It starts with no
+    # control source, so the arms stay still until the leader selects one.
+    teleoperation_config = PathJoinSubstitution([
+        FindPackageShare('ffw_custom_robot'), 'config', model,
+        'ffw_sg2l_sh5r_teleoperation.yaml'
+    ])
+    model_parameters = write_mixed_model(os.path.join(
+        get_package_share_directory('cyclo_motion_controller_models'), 'models', 'ai_worker'))
+    teleoperation_node = Node(
+        package='cyclo_teleoperation',
+        executable='cyclo_teleoperation_node',
+        name='cyclo_teleoperation',
+        parameters=[
+            ParameterFile(teleoperation_config, allow_substs=True),
+            model_parameters,
+            {'use_sim_time': ParameterValue(use_sim, value_type=bool)},
+        ],
+        output='screen',
+    )
+
+    # Start after every initial motion; without initial motion, wait for controllers.
+    initialization_processes = [
+        joint_trajectory_executor_left, joint_trajectory_executor_right,
+        joint_trajectory_executor_head, joint_trajectory_executor_lift,
+        joint_trajectory_executor_right_hand, swerve_drive_spawner,
+    ]
+    after_initialization = start_after_success(initialization_processes, teleoperation_node)
+    teleoperation_start_handlers = [
+        RegisterEventHandler(
+            OnProcessExit(target_action=process, on_exit=after_initialization),
+            condition=IfCondition(init_position),
+        ) for process in initialization_processes
+    ]
+    teleoperation_start_handlers.append(RegisterEventHandler(OnProcessExit(
+        target_action=robot_controller_spawner,
+        on_exit=start_after_success([robot_controller_spawner], teleoperation_node)),
+        condition=UnlessCondition(init_position)))
+
     return LaunchDescription(
         declared_arguments + [
+            *teleoperation_start_handlers,
             control_node,
             robot_state_pub_node,
             joint_state_broadcaster_spawner,
