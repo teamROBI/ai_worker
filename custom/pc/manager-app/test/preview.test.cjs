@@ -41,8 +41,12 @@ test("controls and bringup update only the current simulated session", async () 
   assert.equal((await readStatus()).joints.find((joint) => joint.name === "lift_joint").position, -0.2);
   assert.equal((await post(handler, "/api/control/stop", { source: "browser" })).stopped, true);
   assert.equal((await readStatus()).control_owner, null);
+  const fullStatus = async () => (await request(handler, "/api/status")).json();
+  await post(handler, "/api/vr/start");
+  assert.equal((await fullStatus()).vr_publisher.running, true);
   await post(handler, "/api/robot/stop");
   assert.equal((await readStatus()).processes.follower.running, false);
+  assert.equal((await fullStatus()).vr_publisher.running, false);
   await post(handler, "/api/robot/start", { profile: "sg2" });
   assert.equal((await readStatus()).processes.follower.profile, "sg2");
   assert.equal((await readStatus(await createPreviewHandler(dashboard))).processes.follower.profile, "sg2l_sh5r");

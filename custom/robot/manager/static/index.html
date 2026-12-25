@@ -154,6 +154,16 @@
                 <button id="stop-leader" class="button danger-outline" disabled>Stop LG2</button>
               </div>
             </article>
+            <article class="panel">
+              <div class="panel-heading"><h2>VR teleop</h2><span id="vr-pill" class="pill neutral">Checking</span></div>
+              <p id="vr-detail" class="service-detail muted">Start the follower first.</p>
+              <div class="connection-box"><span>Quest browser</span><code id="vr-url"></code><button id="copy-vr" class="button secondary small-button" aria-label="Copy Quest browser address">Copy</button></div>
+              <div class="button-row">
+                <button id="start-vr" class="button primary" disabled>Start VR</button>
+                <button id="stop-vr" class="button danger-outline" disabled>Stop VR</button>
+              </div>
+              <p id="vr-hint" class="hint">Clear the area and keep the physical E-stop within reach. Match your arms to the robot before engaging teleop.</p>
+            </article>
             <details class="panel zenoh-panel">
               <summary><span class="zenoh-summary">Zenoh network <span id="zenoh-pill" class="pill neutral">Checking</span></span></summary>
               <p class="hint">Follower and LG2 bringup start Zenoh automatically.</p>
@@ -163,7 +173,7 @@
 
           <article class="panel log-panel" id="log-panel" data-mobile-panel="system:logs">
             <div class="panel-heading"><h2 id="log-heading">Process logs</h2><span id="log-state-pill" class="pill neutral">Ready</span></div>
-            <div class="log-toolbar"><select id="log-role" aria-label="Process log"><option value="follower">Follower</option><option value="leader">LG2 leader</option><option value="moveit">MoveIt</option><option value="zenoh">Zenoh</option><option value="foxglove">Foxglove bridge</option><option value="video_record">Video recording</option></select><label><input id="log-follow" type="checkbox" checked> Follow output</label><button id="refresh-logs" class="button secondary small-button">Refresh logs</button></div>
+            <div class="log-toolbar"><select id="log-role" aria-label="Process log"><option value="follower">Follower</option><option value="leader">LG2 leader</option><option value="vr_publisher">VR publisher</option><option value="vr_controller">VR motion controller</option><option value="moveit">MoveIt</option><option value="zenoh">Zenoh</option><option value="foxglove">Foxglove bridge</option><option value="video_record">Video recording</option></select><label><input id="log-follow" type="checkbox" checked> Follow output</label><button id="refresh-logs" class="button secondary small-button">Refresh logs</button></div>
             <p id="log-error" class="error-text hidden" role="status"></p>
             <pre id="log-output" class="log-output" tabindex="0" aria-labelledby="log-heading">Start a service to see its logs.</pre>
           </article>

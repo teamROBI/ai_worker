@@ -1123,11 +1123,53 @@ class ManagerRosNode(Node):
                 raise RuntimeError("Start the follower robot before starting the LG2 leader.")
             if self._owner and time.monotonic() < self._lease_until:
                 raise RuntimeError("Stop manual motion controls before starting the LG2 leader.")
+            if self._vr_running():
+                raise RuntimeError("Stop VR teleop before starting the LG2 leader.")
             leader = self._processes.get("leader")
             if leader and leader.process.poll() is None:
                 return {"running": True, "already_running": True, "role": "leader"}
         command = ["ros2", "launch", "ffw_bringup", "ffw_lg2_leader_ai.launch.py"]
         return self._start_process("leader", command)
+
+    def _vr_running(self) -> bool:
+        managed = self._processes.get("vr_controller")
+        return bool(managed and managed.process.poll() is None)
+
+    def start_vr_controller(self) -> dict[str, Any]:
+        """Start the motion controller and return the matching VR publisher model."""
+        official_follower = self._s6_service_running("ai_worker_bringup")
+        with self._lock:
+            follower = self._processes.get("follower")
+            if not official_follower and not (follower and follower.process.poll() is None):
+                raise RuntimeError("Start the follower robot before starting VR teleop.")
+            profile = self._profile
+        if not profile and official_follower:
+            try:
+                profile = Path("/run/robot_type").read_text().strip().lower()
+            except OSError:
+                profile = ""
+        if profile not in ALLOWED_PROFILES:
+            raise RuntimeError("The follower profile is unknown, so the VR mode cannot be chosen.")
+        # The SG2 publisher reads Quest controllers; the SH5 publisher tracks bare hands.
+        hands = profile != "sg2"
+        model = "sh5" if hands else "sg2"
+        leader_service = self._s6_service_running("avatar_bringup")
+        with self._lock:
+            leader = self._processes.get("leader")
+            if leader_service or (leader and leader.process.poll() is None):
+                raise RuntimeError("Stop the LG2 leader before starting VR teleop.")
+            if self._owner and time.monotonic() < self._lease_until:
+                raise RuntimeError("Stop manual motion controls before starting VR teleop.")
+            if time.monotonic() - self._joint_state_at > 0.5 or not self._joint_positions:
+                raise RuntimeError("Fresh /joint_states feedback is not available yet.")
+            if not self._vr_running() and "vr_controller" in self.get_node_names():
+                raise RuntimeError("A VR motion controller is already running outside the console. Stop it first.")
+            command = [
+                "ros2", "launch", "cyclo_motion_controller_ros", "ai_worker_controller.launch.py",
+                "controller_type:=vr", *(["hand:=true"] if hands else []),
+            ]
+            result = self._start_process("vr_controller", command, profile=profile)
+        return {**result, "model": model}
 
     def start_zenoh(self) -> dict[str, Any]:
         return self._start_process("zenoh", ["ros2", "run", "rmw_zenoh_cpp", "rmw_zenohd"])
@@ -1427,6 +1469,8 @@ class ManagerRosNode(Node):
                     self._profile = profile
             if leader and leader.process.poll() is None:
                 raise RuntimeError("Stop the LG2 leader before using manual motion controls.")
+            if self._vr_running():
+                raise RuntimeError("Stop VR teleop before using manual motion controls.")
             if self._s6_service_running("avatar_bringup"):
                 raise RuntimeError("Stop the official LG2 leader service before enabling manual motion controls.")
             if time.monotonic() - self._joint_state_at > 0.5 or not self._joint_positions:
@@ -1882,7 +1926,7 @@ class ManagerRosNode(Node):
         moveit_services_ready = self._cartesian_services_ready()
         moveit_running = moveit_services_ready or "move_group" in node_names
         foxglove_external_running = self._foxglove_port_open()
-        for role in ("follower", "leader", "zenoh", "foxglove", "video_record", "moveit"):
+        for role in ("follower", "leader", "zenoh", "foxglove", "video_record", "moveit", "vr_controller"):
             managed = processes.get(role)
             managed_running = bool(managed and managed.process.poll() is None)
             service_name = {"follower": "ai_worker_bringup", "leader": "avatar_bringup"}.get(role)
@@ -2182,6 +2226,7 @@ class ManagerRosNode(Node):
             return self.start_follower(request)
         if operation == "stop_follower":
             self.stop_control()
+            self._stop_process("vr_controller")
             moveit = self._stop_process("moveit")
             follower = self._stop_process("follower")
             return {"moveit": moveit, "follower": follower}
@@ -2189,6 +2234,10 @@ class ManagerRosNode(Node):
             return self.start_moveit()
         if operation == "stop_moveit":
             return self._stop_process("moveit")
+        if operation == "start_vr_controller":
+            return self.start_vr_controller()
+        if operation == "stop_vr_controller":
+            return self._stop_process("vr_controller")
         if operation == "start_leader":
             return self.start_leader()
         if operation == "stop_leader":
@@ -2246,7 +2295,7 @@ class ManagerRosNode(Node):
                 self._shutting_down = True
             self.stop_control()
             self.stop_camera_preview()
-            for role in ("video_record", "foxglove", "leader", "moveit", "follower", "zenoh"):
+            for role in ("video_record", "foxglove", "vr_controller", "leader", "moveit", "follower", "zenoh"):
                 with self._lock:
                     managed = self._processes.get(role)
                 if managed:

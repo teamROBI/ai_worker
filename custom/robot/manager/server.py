@@ -29,6 +29,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from vr_publisher import CONTAINER as VR_CONTAINER, VrPublisher
+
 
 MANAGER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = MANAGER_DIR.parents[2]
@@ -224,6 +226,7 @@ class ManagerBackend:
 
     def __init__(self) -> None:
         self.agent = RosAgentClient(self)
+        self.vr_publisher = VrPublisher()
         self._lock = threading.RLock()
 
     @classmethod
@@ -664,6 +667,7 @@ class ManagerBackend:
             "ai_worker": worker,
             "zenoh": self.zenoh_state(zenoh_container, ros_state),
             "zenoh_container": zenoh_container,
+            "vr_publisher": self.vr_publisher.state(),
             "ros": ros_state,
             "ros_agent_running": self.agent.is_running(),
             "ros_agent_error": agent_error,
@@ -675,7 +679,46 @@ class ManagerBackend:
         self.ensure_worker()
         return self.agent.call("start_follower", timeout=12, **values)
 
+    def start_vr(self) -> dict[str, Any]:
+        container = self.container_state(VR_CONTAINER)
+        if not container["exists"]:
+            raise ManagerError(f"The {VR_CONTAINER} container does not exist on this Robot PC.")
+        if not container["running"]:
+            result = self._docker(["start", VR_CONTAINER], timeout=30)
+            if result.returncode != 0:
+                raise ManagerError(result.stderr.strip() or f"Could not start {VR_CONTAINER}.")
+        self.ensure_zenoh()
+        self.ensure_worker()
+        controller = self.agent.call("start_vr_controller", timeout=12)
+        try:
+            self.vr_publisher.start(controller["model"])
+        except (OSError, RuntimeError) as exc:
+            self.agent.call("stop_vr_controller", timeout=20)
+            raise ManagerError(str(exc)) from exc
+        return {"running": True, "model": controller["model"]}
+
+    def stop_vr(self) -> dict[str, Any]:
+        # Stop the motion controller first so arm commands end before the headset feed does.
+        errors = []
+        if self.agent.is_running() or self.container_state(AI_WORKER)["running"]:
+            try:
+                self.agent.call("stop_vr_controller", timeout=20)
+            except ManagerError as exc:
+                errors.append(str(exc))
+        try:
+            self.vr_publisher.stop()
+        except RuntimeError as exc:
+            errors.append(str(exc))
+        if errors:
+            raise ManagerError(" ".join(errors))
+        return {"running": False}
+
     def stop_follower(self) -> dict[str, Any]:
+        try:
+            self.stop_vr()
+        except ManagerError as exc:
+            # A VR cleanup failure must never keep the follower running.
+            print(f"[custom-manager] VR stop failed while stopping the follower: {exc}", flush=True)
         if not self.agent.is_running() and not self.container_state(AI_WORKER)["running"]:
             return {"stopped": True, "already_stopped": True}
         leader = self.agent.call("stop_leader", timeout=20)
@@ -725,6 +768,7 @@ class ManagerBackend:
 
     def shutdown(self) -> None:
         self.agent.close()
+        self.vr_publisher.stop()
 
 
 def _safe_recording_path(relative: str) -> Path:
@@ -935,7 +979,9 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
             if path == "/api/logs":
                 query = urllib.parse.parse_qs(parsed.query)
                 role = query.get("role", ["follower"])[0]
-                if role not in {"follower", "leader", "moveit", "zenoh", "foxglove", "video_record"}:
+                if role == "vr_publisher":
+                    return self._json(200, self.backend.vr_publisher.logs())
+                if role not in {"follower", "leader", "moveit", "zenoh", "foxglove", "video_record", "vr_controller"}:
                     return self._error(400, "Unknown log stream.")
                 return self._json(200, self.backend.agent.call("logs", timeout=5, role=role))
             if path == "/api/videos":
@@ -990,6 +1036,10 @@ class ManagerRequestHandler(http.server.BaseHTTPRequestHandler):
             return self.backend.start_moveit()
         if path == "/api/moveit/stop":
             return self.backend.stop_moveit()
+        if path == "/api/vr/start":
+            return self.backend.start_vr()
+        if path == "/api/vr/stop":
+            return self.backend.stop_vr()
         if path == "/api/leader/start":
             return self.backend.start_leader()
         if path == "/api/leader/stop":

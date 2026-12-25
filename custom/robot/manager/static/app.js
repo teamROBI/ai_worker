@@ -194,7 +194,8 @@ async function readStatus() {
   setActionDisabled("start-robot", followerRunning !== false || leaderRunning !== false);
   setActionDisabled("stop-robot", followerRunning === false && leaderRunning === false);
   $("stop-robot").textContent = leaderRunning ? "Stop follower and LG2" : "Stop follower";
-  setActionDisabled("start-leader", !followerRunning || leaderRunning !== false || Boolean(ros?.control_owner));
+  const vrRunning = updateVr(value.vr_publisher, ros, followerRunning, leaderRunning, processesUnknown);
+  setActionDisabled("start-leader", !followerRunning || leaderRunning !== false || vrRunning || Boolean(ros?.control_owner));
   setActionDisabled("stop-leader", leaderRunning === false);
   setActionDisabled("start-zenoh", zenohRunning);
   setActionDisabled("stop-zenoh", !zenohRunning || followerRunning !== false || leaderRunning !== false);
@@ -786,7 +787,8 @@ function updateControlUI(ros) {
   const ownsControl = state.activeSource === source;
   const followerRunning = Boolean(ros && ros.processes && ros.processes.follower && ros.processes.follower.running);
   const jointFeedbackReady = Boolean(ros && ros.joint_feedback && ros.joint_feedback.available);
-  $("enable-control").disabled = state.controlStarting || state.controlStopping || Boolean(state.activeSource || owner) ||
+  const vrRunning = Boolean(ros?.processes?.vr_controller?.running);
+  $("enable-control").disabled = vrRunning || state.controlStarting || state.controlStopping || Boolean(state.activeSource || owner) ||
     !followerRunning || !jointFeedbackReady || Boolean(ros && ros.processes && ros.processes.leader && ros.processes.leader.running);
   $("enable-control").textContent = state.controlStarting ? "Enabling…" : ownsControl ? "Controls enabled" : "Enable controls";
   $("disable-control").disabled = state.controlStopping || !(state.activeSource || state.controlStarting);
@@ -812,7 +814,7 @@ function updateControlUI(ros) {
     : "Start MoveIt after follower bringup to enable end-effector control.";
   const message = leaderRunning
     ? "Stop the LG2 leader before enabling manual controls."
-    : (state.activeSource === "browser"
+    : vrRunning ? "Stop VR teleop before enabling manual controls." : (state.activeSource === "browser"
       ? "Browser joint and gripper controls plus keyboard base motion are enabled. Controls stop if you leave this page, the browser loses focus, or the connection drops."
       : (state.activeSource === "gamepad"
         ? "Gamepad enabled: left stick drives linear XY, right stick turns and moves the lift, and the D-pad moves the head. LB/RB select an arm; LT/RT control grippers after you release the arm bumper."
@@ -828,6 +830,30 @@ async function selectControlMode(source) {
   $("control-source").value = source;
   state.controlStatusMessage = "";
   updateControlUI(currentRos());
+}
+
+const VR_HELP = {
+  sg2: "Quest controllers. In the headset, hold both grips and press X + A to engage; release a grip to pause.",
+  sh5: "Hand tracking. Pinch with one hand and make a fist with the other for 3 seconds to engage or pause. The hands can open on their own while paused, so keep them empty.",
+  sg2l_sh5r: "Hand tracking: both arms and the right hand; the left gripper does not move. Pinch with one hand and make a fist with the other for 3 seconds to engage or pause. The right hand can open on its own while paused, so keep it empty.",
+};
+
+function updateVr(publisher, ros, followerRunning, leaderRunning, unknown) {
+  const controller = ros?.processes?.vr_controller;
+  const publisherRunning = Boolean(publisher?.running);
+  const controllerRunning = Boolean(controller?.running);
+  const running = publisherRunning && controllerRunning;
+  const any = publisherRunning || controllerRunning;
+  setPill("vr-pill", running ? "Running" : any ? "Partly running" : unknown ? "Status unavailable" : "Stopped",
+    running ? "good" : any || unknown ? "warn" : "neutral");
+  const profile = followerRunning ? ros?.processes?.follower?.profile : null;
+  $("vr-detail").textContent = any && !running
+    ? `Only the ${publisherRunning ? "VR publisher" : "motion controller"} is running. Check the process logs, then stop VR and start it again.`
+    : (VR_HELP[profile] || "Start the follower first.");
+  $("vr-url").textContent = `https://${location.hostname}:8012?ws=wss://${location.hostname}:8012`;
+  setActionDisabled("start-vr", any || !followerRunning || leaderRunning !== false || Boolean(ros?.control_owner));
+  setActionDisabled("stop-vr", !any);
+  return any;
 }
 
 function updateFoxglove(process) {
@@ -2250,6 +2276,17 @@ function wireEvents() {
   $("stop-robot").addEventListener("click", () => actionButton($("stop-robot"), stopFollower));
   $("start-zenoh").addEventListener("click", () => actionButton($("start-zenoh"), async () => { await post("/api/zenoh/start"); toast("Zenoh daemon is running."); await refreshStatus(true); }));
   $("stop-zenoh").addEventListener("click", () => actionButton($("stop-zenoh"), async () => { await post("/api/zenoh/stop"); toast("Zenoh daemon stopped."); await refreshStatus(true); }));
+  $("start-vr").addEventListener("click", () => actionButton($("start-vr"), async () => {
+    await stopControl();
+    await post("/api/vr/start");
+    toast("VR started. Open the address in the Quest browser and press Enter VR.");
+    await refreshStatus(true);
+  }));
+  $("stop-vr").addEventListener("click", () => actionButton($("stop-vr"), async () => { await post("/api/vr/stop"); toast("VR teleop stopped."); await refreshStatus(true); }));
+  $("copy-vr").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("vr-url").textContent); toast("Quest browser address copied."); }
+    catch { toast("Could not copy. Type the address shown.", true); }
+  });
   $("start-leader").addEventListener("click", () => actionButton($("start-leader"), async () => { await post("/api/leader/start"); toast("LG2 leader started."); await refreshStatus(true); }));
   $("stop-leader").addEventListener("click", () => actionButton($("stop-leader"), async () => { await post("/api/leader/stop"); toast("LG2 leader stopped."); await refreshStatus(true); }));
   $("refresh-logs").addEventListener("click", refreshLogs);

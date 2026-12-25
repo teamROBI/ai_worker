@@ -20,7 +20,7 @@ const LIDARS = { "/scan_left": "Left lidar", "/scan_right": "Right lidar", "/sca
 const BATTERIES = { "/battery/left/state": { side: "left", percentage: 0.85 }, "/battery/right/state": { side: "right", percentage: 0.73 } };
 const SERVICES = new Map([
   ["robot", "follower"], ["leader", "leader"], ["zenoh", "zenoh"],
-  ["moveit", "moveit"], ["foxglove", "foxglove"], ["record", "video_record"],
+  ["moveit", "moveit"], ["foxglove", "foxglove"], ["record", "video_record"], ["vr", "vr_controller"],
 ]);
 const TOPIC_TYPES = {
   "/joint_states": "sensor_msgs/msg/JointState", "/cmd_vel": "geometry_msgs/msg/Twist",
@@ -120,6 +120,7 @@ function simulation(videoSize) {
     return {
       ai_worker: { exists: true, running: true, name: "ai_worker" },
       zenoh: { exists: true, running: processes.zenoh.running, name: "zenoh_daemon" },
+      vr_publisher: { running: processes.vr_controller.running },
       ros: {
         ros_connected: true, follower_profile: profile, control_owner: activeOwner(),
         joint_feedback: { available: ready, present: ready, publishers: Number(ready), count: ready ? joints.size : 0 },
@@ -165,7 +166,7 @@ function simulation(videoSize) {
     const role = SERVICES.get(service);
     if (role === "follower" && running) profile = body.profile;
     if (role === "follower" && !running) {
-      for (const other of ["leader", "moveit", "video_record"]) processes[other].running = false;
+      for (const other of ["leader", "moveit", "video_record", "vr_controller"]) processes[other].running = false;
       owner = null;
     }
     if (role === "leader" && running) owner = null;
